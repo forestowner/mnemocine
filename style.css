@@ -492,6 +492,40 @@ kbd {
   background: #000;
 }
 
+.frame .gen-viewer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+}
+
+.frame .gen-viewer:active { cursor: grabbing; }
+
+.gen-viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none; /* drags orbit the shape instead of scrolling the page */
+}
+
+.viewer-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  margin: 0;
+  text-align: center;
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  transition: opacity 0.6s;
+}
+
+.viewer-hint.gone { opacity: 0; }
+
 .frame img {
   max-width: 100%;
   max-height: 100%;

@@ -326,9 +326,25 @@ function visibleCrop(slot) {
   };
 }
 
-/* ---------- interactive 3D viewer (Sketchfab-backed items) ---------- */
+/* ---------- interactive 3D viewers ----------
+   Sketchfab-backed items open Sketchfab's embed; generated 3D shapes open
+   the WebGL viewer in gen-viewer.js. Both sit in the frame as .viewer. */
+
+const isGen3D = (c) => !!c && generatedViewable(c.img);
+
+function show3DButton(slot) {
+  const c = slot.current;
+  slot.rotateBtn.hidden = !(embedFor(c) || isGen3D(c));
+  slot.rotateBtn.title = isGen3D(c)
+    ? "Rotate this shape in 3D"
+    : "Rotate this model — loads the Sketchfab viewer";
+}
 
 function stopViewer(slot) {
+  if (slot.genViewer) {
+    slot.genViewer.destroy();
+    slot.genViewer = null;
+  }
   if (slot.viewer) {
     slot.viewer.remove();
     slot.viewer = null;
@@ -372,6 +388,18 @@ function loadSketchfabSDK() {
 async function toggleViewer(slot) {
   if (slot.viewer) {
     stopViewer(slot);
+    return;
+  }
+  if (isGen3D(slot.current)) {
+    const v = openGeneratedViewer(slot.current.img);
+    if (!v) return; // no WebGL — the still stays
+    // same anchor neutralising as the Sketchfab case below
+    slot.frame.draggable = false;
+    slot.frame.removeAttribute("href");
+    slot.frame.append(v.el);
+    slot.viewer = v.el;
+    slot.genViewer = v;
+    slot.rotateBtn.setAttribute("aria-pressed", "true");
     return;
   }
   const embed = embedFor(slot.current);
@@ -422,13 +450,14 @@ async function toggleViewer(slot) {
 /* Current camera view of an open viewer as an Image, or null. */
 async function captureViewer(slot) {
   const api = slot.viewerApi;
-  if (!api) return null;
+  if (!api && !slot.genViewer) return null;
   const fr = slot.frame.getBoundingClientRect();
   const w = 1400;
   /* follow the on-screen frame aspect, clamped to sanity in case the
      viewport reports degenerate dimensions */
   const ratio = Math.min(1.8, Math.max(0.55, fr.height / Math.max(fr.width, 1)));
   const h = Math.round(w * ratio);
+  if (slot.genViewer) return slot.genViewer.snapshot(w, h);
   const shot = await Promise.race([
     new Promise((resolve) => {
       try {
@@ -508,7 +537,7 @@ async function loadSlot(index) {
           cat,
           src: srcId,
         };
-        slot.rotateBtn.hidden = !embedFor(slot.current);
+        show3DButton(slot);
         updateDownloadHint();
         scheduleCommit();
         return;
@@ -615,7 +644,7 @@ async function renderStored(slot, c) {
     slot.img.alt = `${c.title} — ${c.source}`;
     setLabel(slot, { title: c.title, source: c.source, link: c.link });
     placeMark(slot);
-    slot.rotateBtn.hidden = !embedFor(c);
+    show3DButton(slot);
     updateDownloadHint();
   } catch {
     if (slot.run !== run) return;

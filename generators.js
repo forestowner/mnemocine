@@ -159,7 +159,30 @@ function makeCamera(points, rng, W, H, fill = 0.36) {
       return [ox + r[0] * scale * s, oy - r[1] * scale * s, r[2], r];
     },
     maxR,
+    center: [cx, cy, cz],
+    // columns of the rotation, so the 3D viewer can open on this view
+    columns: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((e) => rotate([cx + e[0], cy + e[1], cz + e[2]])),
   };
+}
+
+/* ---------- capture (for the interactive 3D viewer) ----------
+
+   While genCapture is set, the 3D renderers record their geometry in the
+   still's camera space instead of drawing it, after consuming exactly the
+   same random draws — so the viewer opens on the picture's own view, with
+   its colours, and can be rotated from there. z is flipped on the way out
+   (canvas depth grows away from the eye; WebGL's grows towards it). */
+
+let genCapture = null;
+
+const capPos = (r) => [r[0], r[1], -r[2]];
+
+function captureTri(a, b, c, col) {
+  genCapture.tris.push(capPos(a), capPos(b), capPos(c), col);
+}
+
+function captureLine(a, b, col, width) {
+  genCapture.lines.push({ a: capPos(a), b: capPos(b), col, width });
 }
 
 /* ---------- surfaces ---------- */
@@ -214,13 +237,7 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
       }
     }
   });
-  quads.sort((p, q) => q.depth - p.depth);
-
-  ctx.lineJoin = "round";
-  for (const q of quads) {
-    const diff = Math.abs(vdot(q.n, L));
-    const spec = Math.pow(Math.abs(vdot(q.n, Hh)), 40) * 0.45;
-    const shade = 0.16 + 0.84 * Math.pow(diff, 0.85);
+  const baseOf = (q) => {
     let t;
     if (fs.length > 1) t = 0.1 + 0.8 * ((q.pi + 0.5) / fs.length);
     else if (style === "smooth") t = 0.12 + 0.78 * (q.j / nv);
@@ -230,6 +247,32 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
       const k = (Math.floor((q.i / nu) * bandsU) + Math.floor((q.j / nv) * bandsV)) & 1;
       if (k) base = base.map((x) => x * 0.84);
     }
+    return base;
+  };
+
+  if (genCapture) {
+    genCapture.smooth = true;
+    for (const q of quads) {
+      const base = baseOf(q);
+      if (style === "wire") {
+        captureLine(q.a[3], q.b[3], base, 1.2);
+        captureLine(q.a[3], q.d[3], base, 1.2);
+      } else {
+        captureTri(q.a[3], q.b[3], q.c[3], base);
+        captureTri(q.a[3], q.c[3], q.d[3], base);
+      }
+    }
+    return;
+  }
+
+  quads.sort((p, q) => q.depth - p.depth);
+
+  ctx.lineJoin = "round";
+  for (const q of quads) {
+    const diff = Math.abs(vdot(q.n, L));
+    const spec = Math.pow(Math.abs(vdot(q.n, Hh)), 40) * 0.45;
+    const shade = 0.16 + 0.84 * Math.pow(diff, 0.85);
+    const base = baseOf(q);
     ctx.beginPath();
     ctx.moveTo(q.a[0], q.a[1]);
     ctx.lineTo(q.b[0], q.b[1]);
@@ -267,10 +310,28 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
     const n = vnorm(vcross(vsub(b[3], a[3]), vsub(c[3], a[3])));
     return { a, b, c, n, depth: (a[2] + b[2] + c[2]) / 3, t };
   });
+  const edgeW = opts.edgeWidth ?? 1.6;
+  if (genCapture) {
+    // implicit surfaces (no outlines) are curved, so smooth-shade them;
+    // polyhedra and sponges keep their flat faces
+    genCapture.smooth = edgeW === 0;
+    genCapture.gloss = opts.gloss ?? 0.35;
+    for (const it of items) {
+      const base = ramp(pal, it.t.tone);
+      captureTri(it.a[3], it.b[3], it.c[3], base);
+      const e = it.t.e;
+      if (e && edgeW > 0) {
+        const dark = base.map((x) => x * 0.42);
+        if (e & 1) captureLine(it.a[3], it.b[3], dark, edgeW);
+        if (e & 2) captureLine(it.b[3], it.c[3], dark, edgeW);
+        if (e & 4) captureLine(it.c[3], it.a[3], dark, edgeW);
+      }
+    }
+    return;
+  }
   items.sort((p, q) => q.depth - p.depth);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  const edgeW = opts.edgeWidth ?? 1.6;
   for (const it of items) {
     const diff = Math.abs(vdot(it.n, L));
     const sp = Math.pow(Math.abs(vdot(it.n, Hh)), 30) * (opts.gloss ?? 0.35);
@@ -583,6 +644,7 @@ function surfaceKind(name, wiki, build) {
     wiki,
     params: build.params || (() => ({})),
     title: build.title || (() => name),
+    view: "3d",
     render(ctx, p, rng, pal, W, H) {
       renderSurface(ctx, rng, pal, build.spec(p), W, H);
     },
@@ -609,6 +671,15 @@ function render4D(ctx, rng, pal, verts, edges, W, H) {
     return [v[0] * k, v[1] * k, v[2] * k];
   });
   const camera = makeCamera(P3, rng, W, H, 0.4);
+  if (genCapture) {
+    // the viewer re-projects from 4D every frame, so it can keep turning
+    // the polytope through the fourth dimension
+    Object.assign(genCapture, {
+      mode: "4d", V4: V, edges, columns: camera.columns, center: camera.center,
+      thin: edges.length > 200 ? 0.4 : edges.length > 60 ? 0.7 : 1,
+    });
+    return;
+  }
   const P = P3.map((p) => camera.project(p));
   const depths = P.map((p) => p[2]);
   const dmin = Math.min(...depths), dmax = Math.max(...depths);
@@ -642,6 +713,7 @@ function polytope(name, wiki, vertsFn, isEdge) {
     name, wiki,
     params: () => ({}),
     title: () => `${name}, rotated in four dimensions`,
+    view: "4d",
     render(ctx, p, rng, pal, W, H) {
       const verts = vertsFn();
       const edges = [];
@@ -1542,6 +1614,7 @@ function penroseTriangles(iters) {
 Object.assign(GENERATORS, {
   solid: {
     name: "Polyhedron", wiki: "Platonic_solid",
+    view: "3d",
     params: (rng) => ({
       k: rng() < 0.45 ? Math.floor(rng() * 5) : 5 + Math.floor(rng() * (SOLIDS.length - 5)),
     }),
@@ -1556,6 +1629,7 @@ Object.assign(GENERATORS, {
   },
   stellation: {
     name: "Stellation", wiki: "Stellation",
+    view: "3d",
     params: (rng) => ({ k: Math.floor(rng() * STELLATIONS.length) }),
     title: (p) => STELLATIONS[p.k][0],
     wikiFor: (p) => STELLATIONS[p.k][1],
@@ -1571,6 +1645,7 @@ Object.assign(GENERATORS, {
   },
   sponge: {
     name: "Menger sponge", wiki: "Menger_sponge",
+    view: "3d",
     params: (rng) => (rng() < 0.6
       ? { form: "menger", level: rng() < 0.55 ? 2 : 3 }
       : { form: "tetrix", level: 3 + Math.floor(rng() * 3) }),
@@ -1585,6 +1660,7 @@ Object.assign(GENERATORS, {
   },
   tpms: {
     name: "Triply periodic minimal surface", wiki: "Triply_periodic_minimal_surface",
+    view: "3d",
     params: (rng) => ({
       form: genPick(rng, ["gyroid", "gyroid", "schwarzP", "schwarzD", "neovius", "iwp"]),
       cells: genPick(rng, [1, 1.5, 2]),
@@ -1609,6 +1685,7 @@ Object.assign(GENERATORS, {
   },
   metaballs: {
     name: "Metaballs", wiki: "Metaballs",
+    view: "3d",
     params: (rng) => ({
       balls: Array.from({ length: 4 + Math.floor(rng() * 6) }, () => ({
         c: [rng() * 2.2 - 1.1, rng() * 2.2 - 1.1, rng() * 2.2 - 1.1],
@@ -1630,6 +1707,7 @@ Object.assign(GENERATORS, {
   },
   algsurface: {
     name: "Algebraic surface", wiki: "Algebraic_surface",
+    view: "3d",
     params: (rng) => ({ form: genPick(rng, Object.keys(ALGEBRAIC)) }),
     title: (p) => ALGEBRAIC[p.form][0],
     wikiFor: (p) => ALGEBRAIC[p.form][1],
@@ -1682,6 +1760,7 @@ Object.assign(GENERATORS, {
     (a, b) => Math.abs(d2(a, b) - 1 / (PHI * PHI)) < 1e-6),
   hopf: {
     name: "Hopf fibration", wiki: "Hopf_fibration",
+    view: "3d",
     params: (rng) => {
       const rings = 2 + Math.floor(rng() * 3);
       return {
@@ -1709,6 +1788,17 @@ Object.assign(GENERATORS, {
         }
       });
       const camera = makeCamera(fibres.flatMap((f) => f.pts), rng, W, H, 0.42);
+      if (genCapture) {
+        for (const f of fibres) {
+          const col = ramp(pal, f.tone);
+          for (let i = 0; i < f.pts.length - 1; i++) {
+            if (f.pts[i] && f.pts[i + 1]) {
+              captureLine(camera.rotate(f.pts[i]), camera.rotate(f.pts[i + 1]), col, 3.2);
+            }
+          }
+        }
+        return;
+      }
       const segs = [];
       for (const f of fibres) {
         const P = f.pts.map((q) => (q ? camera.project(q) : null));
@@ -1878,6 +1968,30 @@ function generatedLink(kind, seed) {
   const { g, params } = genSetup(kind, seed);
   const page = g.wikiFor ? g.wikiFor(params) : g.wiki;
   return `https://en.wikipedia.org/wiki/${encodeURIComponent(page)}`;
+}
+
+/* inert stand-in for a 2D context: renderers set a few canvas properties
+   before they reach their capture branch */
+const NULL_CTX = new Proxy({}, { get: () => () => {}, set: () => true });
+
+/* geometry of a "gen:" item for the 3D viewer, or null if it is flat */
+function captureGenerated(src) {
+  const [, kind, seedStr] = String(src).split(":");
+  const g = GENERATORS[kind];
+  if (!g?.view) return null;
+  const { rng, pal, params } = genSetup(kind, Number(seedStr));
+  genCapture = { tris: [], lines: [], pal, smooth: false, gloss: 0.45, mode: "3d" };
+  try {
+    g.render(NULL_CTX, params, rng, pal, GEN_W, GEN_H);
+    return genCapture;
+  } finally {
+    genCapture = null;
+  }
+}
+
+function generatedViewable(src) {
+  if (typeof src !== "string" || !src.startsWith("gen:")) return false;
+  return !!GENERATORS[src.split(":")[1]]?.view;
 }
 
 const genCache = new Map();

@@ -58,6 +58,14 @@ still. If a viewer is open when you hit Download, that panel exports
 **your current camera angle** (captured through Sketchfab's screenshot
 API); otherwise the still is used.
 
+Generated 3D shapes (see below) get the same **3D** button, backed by
+[gen-viewer.js](gen-viewer.js) — a small WebGL viewer, no library. It
+opens on the still's exact camera and colours, then: drag to orbit,
+scroll or pinch to zoom, double-click to return to the still's view.
+Four-dimensional polytopes keep turning slowly through the fourth
+dimension while you orbit them. Download captures the current view here
+too. Flat kinds (fractal sets, curves, tilings) have no button.
+
 The last 10 sets are kept as history — step through them with the ‹ ›
 buttons or <kbd>←</kbd>/<kbd>→</kbd>. Every state counts (full sets and
 single-slot rerolls), stepping back restores the dropdowns that produced
