@@ -58,6 +58,14 @@ still. If a viewer is open when you hit Download, that panel exports
 **your current camera angle** (captured through Sketchfab's screenshot
 API); otherwise the still is used.
 
+Generated 3D shapes (see below) get the same **3D** button, backed by
+[gen-viewer.js](gen-viewer.js) — a small WebGL viewer, no library. It
+opens on the still's exact camera and colours, then: drag to orbit,
+scroll or pinch to zoom, double-click to return to the still's view.
+Four-dimensional polytopes keep turning slowly through the fourth
+dimension while you orbit them. Download captures the current view here
+too. Flat kinds (fractal sets, curves, tilings) have no button.
+
 The last 10 sets are kept as history — step through them with the ‹ ›
 buttons or <kbd>←</kbd>/<kbd>→</kbd>. Every state counts (full sets and
 single-slot rerolls), stepping back restores the dropdowns that produced
@@ -132,8 +140,12 @@ attractors, Poincaré-disk tilings by reflection, wallpaper groups.
 About 45 kinds, each with seeded variations (palette, camera,
 parameters). An item is stored as the string `gen:<kind>:<seed>` and
 re-rendered on demand, so history and downloads reproduce it exactly
-without keeping pixels. No library: the whole thing is plain canvas 2D,
-and every image takes 10–600 ms. Each generated item links to the
+without keeping pixels. No library. Shapes with surfaces are drawn
+through WebGL when the browser has it (the same renderer as the 3D
+viewer), because a depth buffer resolves faces that pass through each
+other — compounds, Boy's surface — where canvas painter's sorting
+staircases them; everything else, and the fallback, is canvas 2D. Every
+image takes 10–900 ms. Each generated item links to the
 Wikipedia article for what it shows.
 
 ## Run it
