@@ -590,18 +590,26 @@ const RECIPES = {
     sf: ["klein bottle", "mobius strip", "torus knot", "trefoil knot"],
     gen: ["torus", "mobius", "klein8", "kleinbottle", "torusknot"],
   },
+  /* Costa's minimal surface needs Weierstrass elliptic functions, so it
+     comes from Commons ("intitle:Costa minimal", 142) rather than the
+     generator. Traps: "Henneberg" is a town, Sketchfab "costa surface" a
+     spaceship. */
   surfaces: {
     wm: ['"minimal surface"', '"parametric surface"', '"Boy\'s surface"',
-         "intitle:gyroid", '"Enneper surface"', "intitle:catenoid"],
+         "intitle:gyroid", '"Enneper surface"', "intitle:catenoid",
+         "intitle:Costa minimal", "intitle:Costa minimal"],
     sf: ["minimal surface", "gyroid", "boy's surface"],
     gen: ["enneper", "catenoid", "helicoid", "boy", "seashell", "supershape",
-          "harmonics", "tpms", "tpms", "metaballs"],
+          "harmonics", "tpms", "tpms", "metaballs", "tpmsx", "tpmsx", "scherk",
+          "minimalx", "minimalx", "superquadric", "sievert"],
   },
+  /* "Togliatti" on Commons is the Russian city; the surface is generated. */
   algebraic: {
     wm: ['"elliptic curve"', '"Riemann surface"', '"algebraic surface"',
-         '"Calabi-Yau"', '"algebraic curve"'],
+         '"Calabi-Yau"', '"algebraic curve"', '"Dupin cyclide"'],
     sf: ["calabi yau", "riemann surface", "algebraic surface"],
-    gen: ["elliptic", "riemann", "calabiyau", "algsurface", "algsurface"],
+    gen: ["elliptic", "riemann", "calabiyau", "algsurface", "algsurface",
+          "hauser", "hauser", "hauser", "algx", "algx", "classicsurf", "classicsurf"],
   },
   fourd: {
     wm: ["intitle:hypercube", "intitle:polytope", '"120-cell"', '"600-cell"',
@@ -613,11 +621,15 @@ const RECIPES = {
     wm: ['"hyperbolic tiling"', '"Poincare disk"', '"hyperbolic geometry"',
          '"hyperbolic paraboloid"'],
     sf: ["hyperbolic paraboloid", "hyperbolic geometry"],
-    gen: ["hypertiling", "hypertiling", "pseudosphere", "saddle", "dini", "kuen"],
+    gen: ["hypertiling", "hypertiling", "pseudosphere", "saddle", "dini", "kuen",
+          "breather", "breather"],
   },
+  /* 2D fractal families beyond the generator's come from Commons */
   fractals: {
     wm: ["intitle:fractal", '"Mandelbrot set"', '"Julia set"', '"Menger sponge"',
-         '"Sierpinski triangle"', "intitle:Mandelbulb"],
+         '"Sierpinski triangle"', "intitle:Mandelbulb", '"Burning Ship"',
+         '"Newton fractal"', "intitle:Buddhabrot", '"Barnsley fern"', '"Pythagoras tree"',
+         '"Lyapunov fractal"', '"fractal flame"', '"Apollonian gasket"'],
     sf: ["menger sponge", "mandelbulb", "fractal"],
     gen: ["mandelbrot", "julia", "sierpinski", "sponge"],
   },
@@ -632,16 +644,26 @@ const RECIPES = {
       .map((q) => ({ q, title: ATTRACTOR_NAME })),
     gen: ["flow3d", "flow3d", "flow3d", "attractor", "chaosmap", "chaosmap"],
   },
+  /* classical plane curves come from Commons; traps: intitle:lemniscate is
+     mostly formula images, intitle:spirograph the toy's box */
   curves: {
     wm: ['"Hilbert curve"', '"Peano curve"', '"dragon curve"', '"space-filling curve"',
-         "intitle:Lissajous", "intitle:harmonograph"],
+         "intitle:Lissajous", "intitle:harmonograph", '"rose curve"', "intitle:hypotrochoid",
+         "intitle:epitrochoid", "intitle:astroid", "intitle:cardioid", '"Koch snowflake"',
+         '"logarithmic spiral"'],
     sf: ["hilbert curve", "trefoil knot"],
     gen: ["hilbert", "peano", "dragon", "gosper", "harmonograph"],
   },
+  /* the Tilings Encyclopedia (te) holds 252 substitution tilings; Commons
+     adds monotiles, Ammann–Beenker, Chladni plates (intitle:Chladni alone is
+     the physicist's portrait), phyllotaxis, reaction–diffusion */
   tilings: {
     wm: ['"Penrose tiling"', "intitle:tessellation", '"Voronoi diagram"',
-         '"Islamic geometric patterns"', '"Truchet tiles"'],
+         '"Islamic geometric patterns"', '"Truchet tiles"', '"aperiodic monotile"',
+         '"Ammann–Beenker"', '"pinwheel tiling"', "intitle:Chladni plate",
+         "intitle:phyllotaxis", '"reaction–diffusion"', "intitle:quasicrystal"],
     sf: ["penrose tiling", "voronoi"],
+    te: [true],
     gen: ["voronoi", "penrose", "wallpaper", "truchet"],
   },
 

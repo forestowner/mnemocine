@@ -779,6 +779,7 @@ function surfaceKind(name, wiki, build) {
     wiki,
     params: build.params || (() => ({})),
     title: build.title || (() => name),
+    wikiFor: build.wikiFor,
     view: "3d",
     render(ctx, p, rng, pal, W, H) {
       renderSurface(ctx, rng, pal, build.spec(p), W, H);
@@ -2387,6 +2388,270 @@ Object.assign(GENERATORS, {
       }, [x0 - vx, -y1 - vy, x1 + vx, -y0 + vy], (v, t) => ramp(pal, 0.2 + 0.75 * (0.5 * v + 0.5 * t)));
     },
   },
+});
+
+/* ---------- more surfaces: implicit fields written once ----------
+
+   A field is written once, as a GLSL function body over x, y, z; the JS
+   twin the canvas fallback and the framing mesh need is derived from it
+   mechanically, so the two can't drift apart. Bodies use only float
+   declarations, arithmetic and sqrt/sin/cos/exp/abs. */
+function field(body) {
+  const js = body
+    .replace(/\bfloat\s+/g, "let ")
+    .replace(/\b(sqrt|sin|cos|tan|exp|abs|log)\(/g, "Math.$1(");
+  return {
+    js: new Function("x", "y", "z", js),
+    glsl: `float F(vec3 p) { float x = p.x, y = p.y, z = p.z; ${body} }`,
+  };
+}
+
+/* a raymarched implicit kind; forms: { key: { name, wiki, body, box, ball } }.
+   ball > 0 clips to a sphere of that radius (open surface), else to the cube. */
+function implicitKind(name, wiki, forms, opts = {}) {
+  const keys = Object.keys(forms);
+  const built = {};
+  const get = (k) => (built[k] ||= field(forms[k].body));
+  return {
+    name, wiki, view: "3d",
+    params: (rng) => ({ form: genPick(rng, keys) }),
+    title: (p) => forms[p.form].name,
+    wikiFor: (p) => forms[p.form].wiki || wiki,
+    render(ctx, p, rng, pal, W, H) {
+      const f = forms[p.form], { js, glsl } = get(p.form);
+      if (genCapture) {
+        captureImplicit(js, glsl, { box: f.box, ball: f.ball || 0, clipR: f.ball || 0 },
+                        rng, pal, W, H, 0.4, opts.gloss ?? 0.45);
+        return;
+      }
+      const tris = toneTris(implicitMesh(js, f.box, 72, f.ball ? { clipR: f.ball } : {}), rng);
+      renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: opts.gloss ?? 0.45 });
+    },
+  };
+}
+
+/* more triply periodic minimal surfaces (nodal approximations) */
+const TPMS_X = {
+  fischerKoch: ["Fischer–Koch S surface", "Triply_periodic_minimal_surface",
+    "cos(2.0*x)*sin(y)*cos(z) + cos(x)*cos(2.0*y)*sin(z) + sin(x)*cos(y)*cos(2.0*z)"],
+  lidinoid: ["Lidinoid", "Triply_periodic_minimal_surface",
+    "0.5*(sin(2.0*x)*cos(y)*sin(z) + sin(2.0*y)*cos(z)*sin(x) + sin(2.0*z)*cos(x)*sin(y))" +
+    " - 0.5*(cos(2.0*x)*cos(2.0*y) + cos(2.0*y)*cos(2.0*z) + cos(2.0*z)*cos(2.0*x)) + 0.15"],
+  frd: ["Schoen F-RD surface", "Triply_periodic_minimal_surface",
+    "4.0*cos(x)*cos(y)*cos(z) - (cos(2.0*x)*cos(2.0*y) + cos(2.0*y)*cos(2.0*z) + cos(2.0*z)*cos(2.0*x))"],
+  splitP: ["Split P surface", "Triply_periodic_minimal_surface",
+    "1.1*(sin(2.0*x)*sin(z)*cos(y) + sin(2.0*y)*sin(x)*cos(z) + sin(2.0*z)*sin(y)*cos(x))" +
+    " - 0.2*(cos(2.0*x)*cos(2.0*y) + cos(2.0*y)*cos(2.0*z) + cos(2.0*z)*cos(2.0*x))" +
+    " - 0.4*(cos(2.0*x) + cos(2.0*y) + cos(2.0*z))"],
+};
+
+/* Herwig Hauser's gallery of singular algebraic surfaces, as he published
+   them (F = left − right), each shifted/clipped to frame its singularity */
+const HAUSER = {
+  zitrus: { name: "Zitrus, after Herwig Hauser", box: 0.62, ball: 0,
+    body: "float v = y + 0.5; float w = 1.0 - v; return x*x + z*z - v*v*v*w*w*w;" },
+  dingdong: { name: "Dingdong, after Herwig Hauser", box: 1.3, ball: 1.25,
+    body: "return x*x + y*y + z*z*z - z*z;" },
+  kolibri: { name: "Kolibri, after Herwig Hauser", box: 1.3, ball: 1.2,
+    body: "return x*x*x + x*x*z*z - y*y;" },
+  daisy: { name: "Daisy, after Herwig Hauser", box: 1.3, ball: 1.2,
+    body: "float a = x*x - y*y*y; float b = z*z - y*y; return a*a - b*b*b;" },
+  helix: { name: "Helix, after Herwig Hauser", box: 1.8, ball: 1.7,
+    body: "return 6.0*x*x - 2.0*x*x*x*x - y*y*z*z;" },
+  sofa: { name: "Sofa, after Herwig Hauser", box: 1.3, ball: 1.2,
+    body: "return x*x + y*y*y + z*z*z*z*z;" },
+  tuelle: { name: "Tülle, after Herwig Hauser", box: 1.1, ball: 1.0,
+    body: "return y*z*(x*x + y - z);" },
+  calypso: { name: "Calypso, after Herwig Hauser", box: 1.3, ball: 1.2,
+    body: "return x*x + y*y*z - z*z;" },
+  crixxi: { name: "Crixxi, after Herwig Hauser", box: 1.5, ball: 1.45,
+    body: "float a = y*y + z*z - 1.0; float b = x*x + y*y - 1.0; return a*a + b*b*b;" },
+  visavis: { name: "Vis-à-vis, after Herwig Hauser", box: 1.3, ball: 1.2,
+    body: "return x*x - x*x*x + y*y + y*y*y*y + z*z*z - z*z*z*z;" },
+};
+
+/* surfaces with many nodes, and other classics */
+const ALG_X = {
+  togliatti: { name: "Togliatti quintic", wiki: "Togliatti_surface", box: 5.2, ball: 5,
+    body: "float s = sqrt(5.0 - sqrt(5.0)); float q = 4.0*(x*x + y*y - z*z) + 1.0 + 3.0*sqrt(5.0);" +
+          " return 64.0*(x - 1.0)*(x*x*x*x - 4.0*x*x*x - 10.0*x*x*y*y - 4.0*x*x + 16.0*x" +
+          " - 20.0*x*y*y + 5.0*y*y*y*y + 16.0 - 20.0*y*y) - 5.0*s*(2.0*z - s)*q*q;" },
+  chmutov6: { name: "Chmutov sextic", wiki: "Chebyshev_polynomials", box: 1.05, ball: 0,
+    body: "float a = x*x, b = y*y, c = z*z;" +
+          " return (32.0*a*a*a - 48.0*a*a + 18.0*a - 1.0) + (32.0*b*b*b - 48.0*b*b + 18.0*b - 1.0)" +
+          " + (32.0*c*c*c - 48.0*c*c + 18.0*c - 1.0) + 1.0;" },
+  chmutov8: { name: "Chmutov octic", wiki: "Chebyshev_polynomials", box: 1.03, ball: 0,
+    body: "float a = x*x, b = y*y, c = z*z;" +
+          " return (128.0*a*a*a*a - 256.0*a*a*a + 160.0*a*a - 32.0*a + 1.0)" +
+          " + (128.0*b*b*b*b - 256.0*b*b*b + 160.0*b*b - 32.0*b + 1.0)" +
+          " + (128.0*c*c*c*c - 256.0*c*c*c + 160.0*c*c - 32.0*c + 1.0) + 1.0;" },
+  cassini4: { name: "Cassini surface, four foci", wiki: "Cassini_oval", box: 1.9, ball: 0,
+    body: "float k = 0.577; float a = (x-k)*(x-k) + (y-k)*(y-k) + (z-k)*(z-k);" +
+          " float b = (x-k)*(x-k) + (y+k)*(y+k) + (z+k)*(z+k);" +
+          " float c = (x+k)*(x+k) + (y-k)*(y-k) + (z+k)*(z+k);" +
+          " float d = (x+k)*(x+k) + (y+k)*(y+k) + (z-k)*(z-k); return a*b*c*d - 1.05;" },
+  cassini6: { name: "Cassini surface, six foci", wiki: "Cassini_oval", box: 1.9, ball: 0,
+    body: "float a = (x-1.0)*(x-1.0) + y*y + z*z, b = (x+1.0)*(x+1.0) + y*y + z*z;" +
+          " float c = x*x + (y-1.0)*(y-1.0) + z*z, d = x*x + (y+1.0)*(y+1.0) + z*z;" +
+          " float e = x*x + y*y + (z-1.0)*(z-1.0), f = x*x + y*y + (z+1.0)*(z+1.0);" +
+          " return a*b*c*d*e*f - 1.8;" },
+  heart: { name: "Taubin's heart surface", wiki: "Implicit_surface", box: 1.6, ball: 0,
+    body: "float a = x*x + 2.25*y*y + z*z - 1.0; return a*a*a - x*x*z*z*z - 0.1125*y*y*z*z*z;" },
+};
+
+const SCHERK = {
+  first: { name: "Scherk's first surface, doubly periodic", wiki: "Scherk_surface", box: 4.6, ball: 0,
+    body: "return exp(z)*cos(y) - cos(x);" },
+  second: { name: "Scherk's second surface, singly periodic", wiki: "Scherk_surface", box: 3.0, ball: 0,
+    body: "return sin(z) - 0.25*(exp(x) - exp(-x))*(exp(y) - exp(-y));" },
+};
+
+const spow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+
+Object.assign(GENERATORS, {
+  tpmsx: (() => {
+    const fields = {};
+    const get = (k) => (fields[k] ||= field(`return ${TPMS_X[k][2]};`));
+    return {
+      name: "Triply periodic minimal surface", wiki: "Triply_periodic_minimal_surface", view: "3d",
+      params: (rng) => ({
+        form: genPick(rng, Object.keys(TPMS_X)),
+        cells: genPick(rng, [1, 1.5]),
+        ball: rng() < 0.5,
+        sheet: rng() < 0.4,
+      }),
+      title: (p) => `${TPMS_X[p.form][0]}${p.sheet ? ", thickened sheet" : ""}` +
+                    `${p.ball ? ", cut by a sphere" : ", cubic cell"}`,
+      wikiFor: (p) => TPMS_X[p.form][1],
+      render(ctx, p, rng, pal, W, H) {
+        const f = get(p.form).js;
+        const b = Math.PI * p.cells, R2 = (b * 0.97) ** 2;
+        const F = (x, y, z) => {
+          let v = f(x, y, z);
+          if (p.sheet) v = Math.abs(v) - 0.3;
+          if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.7);
+          return v;
+        };
+        if (genCapture) {
+          const glsl = `float F0(vec3 p) { float x = p.x, y = p.y, z = p.z; return ${TPMS_X[p.form][2]}; }\n` +
+            `float F(vec3 p) { float v = F0(p);` + (p.sheet ? " v = abs(v) - 0.3;" : "") +
+            (p.ball ? ` v = smax(v, (dot(p, p) - ${glf(R2)}) / ${glf(2 * b)}, 0.7);` : "") + " return v; }";
+          captureImplicit(F, glsl, { box: b, ball: p.ball ? b : 0 }, rng, pal, W, H, 0.4, 0.4);
+          return;
+        }
+        const tris = toneTris(implicitMesh(F, b, 60), rng);
+        renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
+      },
+    };
+  })(),
+  scherk: implicitKind("Scherk surface", "Scherk_surface", SCHERK, { gloss: 0.4 }),
+  hauser: implicitKind("Singular surface", "Algebraic_surface", HAUSER, { gloss: 0.5 }),
+  algx: implicitKind("Algebraic surface", "Algebraic_surface", ALG_X, { gloss: 0.45 }),
+
+  minimalx: surfaceKind("Minimal surface", "Minimal_surface", {
+    params: (rng) => ({ form: genPick(rng, ["henneberg", "bour", "richmond", "catalan"]) }),
+    title: (p) => ({ henneberg: "Henneberg surface", bour: "Bour's minimal surface",
+                     richmond: "Richmond surface", catalan: "Catalan's minimal surface" })[p.form],
+    wikiFor: (p) => ({ henneberg: "Henneberg_surface", bour: "Bour's_minimal_surface",
+                       richmond: "Richmond_surface", catalan: "Catalan's_minimal_surface" })[p.form],
+    spec: (p) => ({
+      henneberg: {
+        f: (u, v) => [2 * sinh(u) * cos(v) - (2 / 3) * sinh(3 * u) * cos(3 * v),
+                      2 * sinh(u) * sin(v) + (2 / 3) * sinh(3 * u) * sin(3 * v),
+                      2 * cosh(2 * u) * cos(2 * v)],
+        u: [0, 0.95], v: [0, TAU], nu: 60, nv: 180 },
+      bour: {
+        f: (r, t) => [r * cos(t) - 0.5 * r * r * cos(2 * t), -r * sin(t) - 0.5 * r * r * sin(2 * t),
+                      (4 / 3) * r ** 1.5 * cos(1.5 * t)],
+        u: [0, 1.15], v: [0, 2 * TAU], nu: 50, nv: 240 },
+      richmond: {
+        f: (r, t) => [-cos(t) / (2 * r) - (r ** 3 * cos(3 * t)) / 6,
+                      -sin(t) / (2 * r) + (r ** 3 * sin(3 * t)) / 6, r * cos(t)],
+        u: [0.38, 1.3], v: [0, TAU], nu: 60, nv: 180 },
+      catalan: {
+        f: (u, v) => [u - sin(u) * cosh(v), 1 - cos(u) * cosh(v), 4 * sin(u / 2) * sinh(v / 2)],
+        u: [-TAU, TAU], v: [-1.4, 1.4], nu: 220, nv: 50 },
+    })[p.form],
+  }),
+
+  classicsurf: surfaceKind("Algebraic surface", "Algebraic_surface", {
+    params: (rng) => ({
+      form: genPick(rng, ["dupin", "dupin", "plucker", "whitney", "bohemian", "crosscap"]),
+      b: 0.55 + rng() * 0.4, d: 0.15 + rng() * 0.45, n: genPick(rng, [2, 2, 3, 4]),
+    }),
+    title: (p) => ({ dupin: "Dupin cyclide", plucker: p.n === 2 ? "Plücker's conoid" : `Plücker's conoid, n = ${p.n}`,
+                     whitney: "Whitney umbrella", bohemian: "Bohemian dome", crosscap: "Cross-cap" })[p.form],
+    wikiFor: (p) => ({ dupin: "Dupin_cyclide", plucker: "Plücker's_conoid", whitney: "Whitney_umbrella",
+                       bohemian: "Bohemian_dome", crosscap: "Cross-cap" })[p.form],
+    spec: (p) => {
+      if (p.form === "dupin") {
+        const a = 1, b = p.b, c = sqrt(a * a - b * b), d = p.d;
+        return { f: (u, v) => {
+          const den = a - c * cos(u) * cos(v);
+          return [(d * (c - a * cos(u) * cos(v)) + b * b * cos(u)) / den,
+                  (b * sin(u) * (a - d * cos(v))) / den, (b * sin(v) * (c * cos(u) - d)) / den];
+        }, u: [0, TAU], v: [0, TAU], nu: 140, nv: 90 };
+      }
+      if (p.form === "plucker") {
+        return { f: (r, t) => [r * cos(t), r * sin(t), 0.8 * sin(p.n * t)],
+                 u: [-1, 1], v: [0, Math.PI], nu: 50, nv: 200 };
+      }
+      if (p.form === "whitney") {
+        return { f: (u, v) => [u * v, u, v * v], u: [-1, 1], v: [-1, 1], nu: 90, nv: 90 };
+      }
+      if (p.form === "bohemian") {
+        return { f: (u, v) => [0.5 * cos(u), 1 * cos(v) + 0.5 * sin(u), sin(v)],
+                 u: [0, TAU], v: [0, TAU], nu: 120, nv: 120 };
+      }
+      return { f: (u, v) => [cos(u) * sin(2 * v), sin(u) * sin(2 * v),
+                             cos(v) ** 2 - cos(u) ** 2 * sin(v) ** 2],
+               u: [0, TAU], v: [0, Math.PI / 2], nu: 140, nv: 70 };
+    },
+  }),
+
+  superquadric: surfaceKind("Superquadric", "Superquadrics", {
+    params: (rng) => ({
+      toroid: rng() < 0.45,
+      m: genPick(rng, [0.25, 0.4, 0.6, 1, 1.6, 2.5, 3]),
+      n: genPick(rng, [0.25, 0.4, 0.6, 1, 1.6, 2.5, 3]),
+      r: 0.3 + rng() * 0.25,
+    }),
+    title: (p) => `${p.toroid ? "Supertoroid" : "Superellipsoid"}, exponents ${p.m} and ${p.n}`,
+    spec: (p) => (p.toroid
+      ? { f: (u, v) => {
+            const k = 1 + p.r * spow(cos(v), p.n);
+            return [k * spow(cos(u), p.m), k * spow(sin(u), p.m), p.r * spow(sin(v), p.n)];
+          }, u: [-Math.PI, Math.PI], v: [-Math.PI, Math.PI], nu: 150, nv: 80 }
+      : { f: (u, v) => [spow(cos(v), p.n) * spow(cos(u), p.m), spow(cos(v), p.n) * spow(sin(u), p.m),
+                        spow(sin(v), p.n)],
+          u: [-Math.PI, Math.PI], v: [-Math.PI / 2, Math.PI / 2], nu: 150, nv: 90 }),
+  }),
+
+  sievert: surfaceKind("Sievert's surface", "Gaussian_curvature", {
+    title: () => "Sievert's surface, constant positive curvature",
+    spec: () => ({
+      f: (u, v) => {
+        const C = 1, k = sqrt(C + 1);
+        const phi = -u / k + Math.atan(k * tan(u));
+        const a = 2 / (C + 1 - C * sin(v) ** 2 * cos(u) ** 2);
+        const r = (a * sqrt((C + 1) * (1 + C * sin(u) ** 2)) * sin(v)) / sqrt(C);
+        return [r * cos(phi), r * sin(phi), (log(tan(v / 2)) + a * (C + 1) * cos(v)) / sqrt(C)];
+      }, u: [-Math.PI / 2 + 0.12, Math.PI / 2 - 0.12], v: [0.12, Math.PI - 0.12], nu: 160, nv: 100 }),
+  }),
+
+  breather: surfaceKind("Breather surface", "Breather_surface", {
+    title: () => "Breather surface, constant negative curvature",
+    spec: () => {
+      const b = 0.4, r = 1 - b * b, w = sqrt(r);
+      return {
+        f: (u, v) => {
+          const den = b * ((w * cosh(b * u)) ** 2 + (b * sin(w * v)) ** 2);
+          return [-u + (2 * r * cosh(b * u) * sinh(b * u)) / den,
+                  (2 * w * cosh(b * u) * (-(w * cos(v) * cos(w * v)) - sin(v) * sin(w * v))) / den,
+                  (2 * w * cosh(b * u) * (-(w * sin(v) * cos(w * v)) + cos(v) * sin(w * v))) / den];
+        }, u: [-13.2, 13.2], v: [-37.4, 37.4], nu: 130, nv: 320, fill: 0.4 };
+    },
+  }),
 });
 
 /* palette is always the first draw, then the generator's parameters, so

@@ -264,6 +264,36 @@ const PROVIDERS = [
     },
   },
 
+  /* ---- Tilings Encyclopedia (Bielefeld) ---------------------------------- */
+  /* No API: scripts/build-tilings.mjs indexes the site once into
+     tilings-index.js (name, patch and rule images, discoverers). Images are
+     CC BY-NC-SA 2.0 and hotlinked from the encyclopedia; their server sends
+     no CORS headers, so downloads export these panels as linked cards. */
+  {
+    id: "te",
+    name: "Tilings Encyclopedia",
+    weight: 1,
+    enabled: () => typeof TILINGS_INDEX === "object" && TILINGS_INDEX.length > 0,
+    supports(cat) { return providerSupports(this.id, cat); },
+    async fetchPool() {
+      const base = "https://tilings.math.uni-bielefeld.de";
+      const bag = [...TILINGS_INDEX];
+      const items = [];
+      while (items.length < 16 && bag.length) {
+        const t = bag.splice(rnd(bag.length), 1)[0];
+        // "Paz, Skezeer John B." -> "Paz"
+        const who = t.by.map((b) => b.split(",")[0].trim()).filter(Boolean);
+        items.push({
+          img: base + (t.p || t.r),
+          fallback: t.p && t.r ? base + t.r : null,
+          title: who.length ? `${t.n} — ${who.slice(0, 3).join(", ")}` : t.n,
+          link: `${base}/substitution/${t.s}/`,
+        });
+      }
+      return items;
+    },
+  },
+
   /* ---- The Met ----------------------------------------------------------- */
   /* q fuzzy-matches every field and tags/title params are broken, so recipes
      always carry a structural `medium`; q only biases relevance inside it. */
