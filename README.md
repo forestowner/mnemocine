@@ -66,8 +66,8 @@ viewing an old set branches from there like an undo stack.
 
 Categories are picked from a visual panel: collapsible groups, each
 category a tile with a thumbnail behind its label. The thumbnails ship
-with the site as `thumbs/<category>.jpg` — 300×170, about 16KB each,
-715KB for all 44 — so they appear instantly and nothing is fetched or
+with the site as `thumbs/<category>.jpg` — 300×170, about 10–16KB each
+— so they appear instantly and nothing is fetched or
 cached at runtime. Collapsed groups are `display:none`, so only the group
 you have open loads at all. The underlying `<select>` is still there,
 hidden, as the state model.
@@ -82,9 +82,10 @@ node scripts/build-thumbs.mjs textures   # replaces just this one
 It picks each image using that category's own Commons query, crops it
 with macOS `sips` (no dependencies), and records every source in
 [thumbs/CREDITS.md](thumbs/CREDITS.md). Existing files are left alone
-unless you name them, so tiles you like stay put.
+unless you name them, so tiles you like stay put. The Geometry tiles are
+renders from the generator below (seeds recorded in the credits file).
 
-Categories are organized by practice intent, in five groups:
+Categories are organized by practice intent, in seven groups:
 
 - **Artist** — poses & figure, anatomy, clothing & drapery, textures,
   landscape, environments, interiors, study sculpture, hard surface &
@@ -98,9 +99,13 @@ Categories are organized by practice intent, in five groups:
   lighting study; needs a free key), public domain cinema (lobby cards,
   early frame grabs, silent-era scene stills)
 - **Design** — typography & lettering, posters, brand marks & ex libris,
-  layout & editorial, abstract, polyhedra & solids, curves & topology
-  (Klein bottles, Möbius strips, minimal surfaces, fractals, Chladni
-  figures…), ornament, maps, charts
+  layout & editorial, abstract, ornament, maps, charts
+- **Geometry** — Platonic & Archimedean solids, stellations & compounds,
+  tori/knots/one-sided surfaces, surfaces & manifolds (minimal, parametric,
+  implicit), algebraic geometry (elliptic curves, Riemann surfaces,
+  Calabi–Yau, Kummer/Barth/Clebsch surfaces), four dimensions (polytopes,
+  Clifford torus, Hopf fibration), non-Euclidean (hyperbolic tilings,
+  pseudosphere), fractals, curves & attractors, tilings & patterns
 - **Archive** — paintings, photographs, portraits, manuscripts,
   architecture, objects & artifacts
 
@@ -112,7 +117,24 @@ plates…). Edit that file to tune a category or add your own. Categories
 marked `modern: true` (textures, atmosphere, biome) accept present-day
 Commons photography; the rest lean archival.
 
-No build step, no dependencies — five static files.
+No build step, no dependencies — a handful of static files.
+
+### Generated geometry
+
+Most of the Geometry group barely exists in the archives — Commons holds
+21 Riemann-surface images, 10 Gosper curves, 2 Kummer surfaces — but
+these objects are formulas, so [generators.js](generators.js) draws them
+in the browser: parametric and implicit surfaces (marching tetrahedra)
+with lighting, convex hulls for the solids, first stellations and
+compounds, 4D polytopes and the Hopf fibration in projection,
+escape-time and chaos-game fractals, L-system curves, strange
+attractors, Poincaré-disk tilings by reflection, wallpaper groups.
+About 45 kinds, each with seeded variations (palette, camera,
+parameters). An item is stored as the string `gen:<kind>:<seed>` and
+re-rendered on demand, so history and downloads reproduce it exactly
+without keeping pixels. No library: the whole thing is plain canvas 2D,
+and every image takes 10–600 ms. Each generated item links to the
+Wikipedia article for what it shows.
 
 ## Run it
 
@@ -140,7 +162,8 @@ Live now, no key needed:
 | Wikimedia Commons | `commons.wikimedia.org/w/api.php`, `intitle:`/phrase queries |
 | Cleveland Museum of Art | `openaccess-api.clevelandart.org`, `type`-scoped (replaced Art Institute of Chicago, whose image CDN blocks hotlinking) |
 | Global Digital Heritage | their 3D-scan captures via `api.sketchfab.com` |
-| Sketchfab | model-search render thumbnails (geometry categories only), linking to the model page |
+| Sketchfab | model-search render thumbnails (Geometry group only), linking to the model page |
+| Generated | no network — shapes drawn from their formulas by [generators.js](generators.js), Geometry group only |
 | Victoria & Albert Museum | `api.vam.ac.uk`, IIIF images — design and decorative arts (91k textiles, 66k ceramics, 45k costume, 20k posters) |
 | Wellcome Collection | `api.wellcomecollection.org`, IIIF images — anatomical and natural-history illustration |
 | Science Museum Group | `collection.sciencemuseumgroup.org.uk` — machines and instruments (6.3k microscopes, 4.5k cameras, 1.8k radios, 2.2k locomotives). Needs an explicit `Accept: application/json` header, otherwise it redirects to HTML; their CloudFront also rejects unknown user-agents, which looks like a 403 auth wall from `curl` but never affects a browser |
@@ -200,7 +223,8 @@ precision comes from four rules — worth knowing if you edit
 4. **Watch for homonyms.** Verified traps: "type specimen" is a holotype
    in biology, `intitle:lettering` is mostly ship-hull names,
    `intitle:tesseract` is a music festival, "stellated" on Sketchfab is
-   stellate neurons.
+   stellate neurons, "Sierpinski" alone is the mathematician's portrait,
+   "Truchet" is a painter, Sketchfab "costa surface" is a spaceship.
 
 Two filters run on every Commons pool: a junk-title blocklist (game
 assets, screenshots) and near-duplicate collapsing, since relevance order

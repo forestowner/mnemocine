@@ -195,8 +195,10 @@ for (const c of credits) {
 writeFileSync(
   creditsPath,
   "# Tile thumbnail sources\n\nOne image per category, cropped to " +
-    `${W}x${H} by \`scripts/build-thumbs.mjs\`. All are from Wikimedia\n` +
-    "Commons; follow a link for that file's own licence and author.\n\n" +
+    `${W}x${H} by \`scripts/build-thumbs.mjs\`. Most are from Wikimedia\n` +
+    "Commons; follow a link for that file's own licence and author. Geometry\n" +
+    "tiles marked `gen:` were rendered by generators.js from that seed (no\n" +
+    "third-party rights), so this script never rebuilds them unless named.\n\n" +
     "| Category | File | Source |\n|---|---|---|\n" +
     [...existing.entries()]
       .sort(([a], [b]) => a.localeCompare(b))

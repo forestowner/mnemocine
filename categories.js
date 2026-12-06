@@ -102,11 +102,24 @@ const CATEGORY_GROUPS = [
       { id: "brand", label: "Brand marks & ex libris" },
       { id: "editorial", label: "Layout & editorial" },
       { id: "abstract", label: "Abstract" },
-      { id: "polyhedra", label: "Polyhedra & solids" },
-      { id: "curves", label: "Curves & topology" },
       { id: "ornament", label: "Patterns & ornament" },
       { id: "maps", label: "Maps" },
       { id: "charts", label: "Charts & diagrams" },
+    ],
+  },
+  {
+    label: "Geometry",
+    cats: [
+      { id: "polyhedra", label: "Platonic & Archimedean solids" },
+      { id: "stellations", label: "Stellations & compounds" },
+      { id: "topology", label: "Tori, knots & one-sided surfaces" },
+      { id: "surfaces", label: "Surfaces & manifolds" },
+      { id: "algebraic", label: "Algebraic geometry" },
+      { id: "fourd", label: "Four dimensions" },
+      { id: "hyperbolic", label: "Non-Euclidean" },
+      { id: "fractals", label: "Fractals" },
+      { id: "curves", label: "Curves & attractors" },
+      { id: "tilings", label: "Tilings & patterns" },
     ],
   },
   {
@@ -520,22 +533,6 @@ const RECIPES = {
     wm: ["intitle:abstract", "intitle:kaleidoscope"],
     cma: ["q=abstract"],
   },
-  /* Geometry lives on Commons (renders, diagrams, photographed models) and
-     Sketchfab model-search thumbnails. IA's geometry subjects tested junk-thin
-     (1–12 usable items), so it sits these out. 'stellated' is Commons-only —
-     on Sketchfab it matches stellate neurons. */
-  polyhedra: {
-    wm: ['incategory:"Polyhedra"', "intitle:polyhedron", "stellated",
-         "intitle:icosahedron", "intitle:dodecahedron", '"Kepler-Poinsot"',
-         "intitle:hypercube", '"geodesic dome"'],
-    sf: ["polyhedron", "icosahedron", "dodecahedron"],
-  },
-  curves: {
-    wm: ['"Klein bottle"', '"Möbius strip"', '"minimal surface"',
-         '"torus knot"', "Lissajous", "Chladni", '"Penrose tiling"',
-         '"mathematical model"', "intitle:fractal", '"Mandelbrot set"'],
-    sf: ["klein bottle", "gyroid", "mobius strip", "torus knot"],
-  },
   ornament: {
     ia: ["subject:(ornament OR pattern OR wallpaper OR textile)"],
     wm: ["intitle:ornament"],
@@ -555,6 +552,81 @@ const RECIPES = {
     ia: ['subject:(infographics OR diagrams OR "statistical atlas" OR chart)'],
     wm: ["intitle:diagram", '"statistical atlas"'],
     europeana: ["what:diagram"],
+  },
+
+  /* ---------- Geometry ---------- */
+  /* Three sources per category: Commons (renders, diagrams, photographed
+     plaster models), Sketchfab model thumbnails, and "gen" — shapes drawn
+     in the browser from their formulas (generators.js), which is the only
+     deep source for most of this group: Commons holds 21 Riemann-surface
+     images, 10 Gosper curves, 2 Kummer surfaces.
+     Homonym traps, all probed: "Sierpinski" alone is the mathematician's
+     portrait; intitle:pseudosphere and Sketchfab "pseudosphere" are mostly
+     spheres; "compound of" is chemistry; "Truchet" is a painter; "wallpaper
+     group" is wallpaper; Sketchfab "costa surface" is a spaceship;
+     'stellated' on Sketchfab matches stellate neurons. IA tested
+     junk-thin for all of it. */
+  polyhedra: {
+    wm: ["intitle:tetrahedron", "intitle:octahedron", "intitle:dodecahedron",
+         "intitle:icosahedron", '"Platonic solid"', '"Archimedean solid"',
+         'incategory:"Polyhedra"', "intitle:polyhedron"],
+    sf: ["platonic solid", "archimedean solid", "icosahedron", "dodecahedron"],
+    gen: ["solid"],
+  },
+  stellations: {
+    wm: ['"Kepler-Poinsot"', '"great stellated"', "intitle:stellated",
+         "intitle:stellation", '"polyhedron compound"'],
+    sf: ["kepler poinsot", "stellated dodecahedron", "polyhedron compound"],
+    gen: ["stellation"],
+  },
+  topology: {
+    wm: ['"Klein bottle"', '"Möbius strip"', "intitle:torus", '"torus knot"',
+         '"Seifert surface"', '"trefoil knot"'],
+    sf: ["klein bottle", "mobius strip", "torus knot", "trefoil knot"],
+    gen: ["torus", "mobius", "klein8", "kleinbottle", "torusknot"],
+  },
+  surfaces: {
+    wm: ['"minimal surface"', '"parametric surface"', '"Boy\'s surface"',
+         "intitle:gyroid", '"Enneper surface"', "intitle:catenoid"],
+    sf: ["minimal surface", "gyroid", "boy's surface"],
+    gen: ["enneper", "catenoid", "helicoid", "boy", "seashell", "supershape",
+          "harmonics", "tpms", "tpms", "metaballs"],
+  },
+  algebraic: {
+    wm: ['"elliptic curve"', '"Riemann surface"', '"algebraic surface"',
+         '"Calabi-Yau"', '"algebraic curve"'],
+    sf: ["calabi yau", "riemann surface", "algebraic surface"],
+    gen: ["elliptic", "riemann", "calabiyau", "algsurface", "algsurface"],
+  },
+  fourd: {
+    wm: ["intitle:hypercube", "intitle:polytope", '"120-cell"', '"600-cell"',
+         "intitle:tesseract polytope"],
+    sf: ["tesseract 4d", "hypercube", "120-cell"],
+    gen: ["tesseract", "cell5", "cell16", "cell24", "cell600", "clifford", "hopf"],
+  },
+  hyperbolic: {
+    wm: ['"hyperbolic tiling"', '"Poincare disk"', '"hyperbolic geometry"',
+         '"hyperbolic paraboloid"'],
+    sf: ["hyperbolic paraboloid", "hyperbolic geometry"],
+    gen: ["hypertiling", "hypertiling", "pseudosphere", "saddle", "dini", "kuen"],
+  },
+  fractals: {
+    wm: ["intitle:fractal", '"Mandelbrot set"', '"Julia set"', '"Menger sponge"',
+         '"Sierpinski triangle"', "intitle:Mandelbulb"],
+    sf: ["menger sponge", "mandelbulb", "fractal"],
+    gen: ["mandelbrot", "julia", "sierpinski", "sponge"],
+  },
+  curves: {
+    wm: ['"Hilbert curve"', '"Peano curve"', '"dragon curve"', '"Lorenz attractor"',
+         '"strange attractor"', "intitle:Lissajous", "intitle:harmonograph"],
+    sf: ["lorenz attractor", "hilbert curve", "trefoil knot"],
+    gen: ["hilbert", "peano", "dragon", "gosper", "harmonograph", "attractor"],
+  },
+  tilings: {
+    wm: ['"Penrose tiling"', "intitle:tessellation", '"Voronoi diagram"',
+         '"Islamic geometric patterns"', '"Truchet tiles"'],
+    sf: ["penrose tiling", "voronoi"],
+    gen: ["voronoi", "penrose", "wallpaper", "truchet"],
   },
 
   /* ---------- Archive ---------- */
