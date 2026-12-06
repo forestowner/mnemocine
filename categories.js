@@ -118,7 +118,8 @@ const CATEGORY_GROUPS = [
       { id: "fourd", label: "Four dimensions" },
       { id: "hyperbolic", label: "Non-Euclidean" },
       { id: "fractals", label: "Fractals" },
-      { id: "curves", label: "Curves & attractors" },
+      { id: "attractors", label: "Strange attractors" },
+      { id: "curves", label: "Curves & harmonographs" },
       { id: "tilings", label: "Tilings & patterns" },
     ],
   },
@@ -134,6 +135,10 @@ const CATEGORY_GROUPS = [
     ],
   },
 ];
+
+/* names a model must carry to count as an attractor (see the sf provider) */
+const ATTRACTOR_NAME =
+  /lorenz|r[öo]ss?ler|aizawa|thomas|halvorsen|chen|dadras|arneodo|rabinovich|(strange|chaotic) attractor|attractor (system|flow)|scroll attractor/i;
 
 const RECIPES = {
   /* ---------- Artist ---------- */
@@ -616,11 +621,22 @@ const RECIPES = {
     sf: ["menger sponge", "mandelbulb", "fractal"],
     gen: ["mandelbrot", "julia", "sierpinski", "sponge"],
   },
+  /* 3D flows (Lorenz, Rössler, Aizawa, Thomas…) are rotatable in the
+     viewer; 2D maps render as density plots. Traps: Commons "Aizawa" is a
+     person, intitle:attractor brings in the Great Attractor galaxy field,
+     Sketchfab "thomas attractor" returns a pirate tavern. */
+  attractors: {
+    wm: ['"Lorenz attractor"', '"strange attractor"', '"Rössler attractor"',
+         '"Hénon map"', '"Ikeda map"'],
+    sf: ["lorenz attractor", "strange attractor", "aizawa attractor", "rossler attractor"]
+      .map((q) => ({ q, title: ATTRACTOR_NAME })),
+    gen: ["flow3d", "flow3d", "flow3d", "attractor", "chaosmap", "chaosmap"],
+  },
   curves: {
-    wm: ['"Hilbert curve"', '"Peano curve"', '"dragon curve"', '"Lorenz attractor"',
-         '"strange attractor"', "intitle:Lissajous", "intitle:harmonograph"],
-    sf: ["lorenz attractor", "hilbert curve", "trefoil knot"],
-    gen: ["hilbert", "peano", "dragon", "gosper", "harmonograph", "attractor"],
+    wm: ['"Hilbert curve"', '"Peano curve"', '"dragon curve"', '"space-filling curve"',
+         "intitle:Lissajous", "intitle:harmonograph"],
+    sf: ["hilbert curve", "trefoil knot"],
+    gen: ["hilbert", "peano", "dragon", "gosper", "harmonograph"],
   },
   tilings: {
     wm: ['"Penrose tiling"', "intitle:tessellation", '"Voronoi diagram"',

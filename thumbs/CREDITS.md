@@ -12,6 +12,7 @@ third-party rights), so this script never rebuilds them unless named.
 | `anatomy` | Photo of Peter M. Lawrence, MS, medical illustrator and researcher at Barrow Neurological Institute, 2019 | [source](https://commons.wikimedia.org/wiki/File:Photo_of_Peter_M._Lawrence,_MS,_medical_illustrator_and_researcher_at_Barrow_Neurological_Institute,_2019.jpg) |
 | `architecture` | Architectural drawing 001 | [source](https://commons.wikimedia.org/wiki/File:Architectural_drawing_001.png) |
 | `atmosphere` | Cloud cumulonimbus at baltic sea(1) | [source](https://commons.wikimedia.org/wiki/File:Cloud_cumulonimbus_at_baltic_sea(1).jpg) |
+| `attractors` | Lorenz attractor | `gen:flow3d:23` |
 | `biome` | Rub' al Khali (Arabian Empty Quarter) sand dunes imaged by Terra (EOS AM-1) | [source](https://commons.wikimedia.org/wiki/File:Rub%27_al_Khali_(Arabian_Empty_Quarter)_sand_dunes_imaged_by_Terra_(EOS_AM-1).jpg) |
 | `birds` | Great Blue Heron 0887 | [source](https://commons.wikimedia.org/wiki/File:Great_Blue_Heron_0887.jpg) |
 | `botanical` | Dr. Hope's elementa botanici ((178?)) (20898477650) | [source](https://commons.wikimedia.org/wiki/File:Dr._Hope%27s_elementa_botanici_((178%3F))_(20898477650).jpg) |
@@ -20,7 +21,7 @@ third-party rights), so this script never rebuilds them unless named.
 | `cinema` | Carmen (1915, DeMille) 1 | [source](https://commons.wikimedia.org/wiki/File:Carmen_(1915,_DeMille)_1.jpg) |
 | `costume` | Audrey Hepburn My Fair Lady Dress | [source](https://commons.wikimedia.org/wiki/File:Audrey_Hepburn_My_Fair_Lady_Dress.jpg) |
 | `creatures` | Vincent van Gogh - Head of a skeleton with a burning cigarette - Google Art Project | [source](https://commons.wikimedia.org/wiki/File:Vincent_van_Gogh_-_Head_of_a_skeleton_with_a_burning_cigarette_-_Google_Art_Project.jpg) |
-| `curves` | de Jong attractor | `gen:attractor:5` |
+| `curves` | Dragon curve, order 12 | `gen:dragon:1` |
 | `decor` | Mirror writing2 | [source](https://commons.wikimedia.org/wiki/File:Mirror_writing2.jpg) |
 | `devices` | Typewriter Adler No. 7 (1) | [source](https://commons.wikimedia.org/wiki/File:Typewriter_Adler_No._7_(1).jpg) |
 | `drapery` | Drapery Tieback MET DP237894 | [source](https://commons.wikimedia.org/wiki/File:Drapery_Tieback_MET_DP237894.jpg) |

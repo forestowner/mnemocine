@@ -219,17 +219,23 @@ const PROVIDERS = [
     weight: 1,
     enabled: () => true,
     supports(cat) { return providerSupports(this.id, cat); },
+    /* a variant is a query string, or { q, title } where title is a
+       RegExp a model's name must match — Sketchfab search is fuzzy, and a
+       page or two deep "aizawa attractor" turns up game models named
+       "AtTractor" */
     async fetchPool(cat) {
       const { variant } = pickVariant(this.id, cat);
+      const q = typeof variant === "string" ? variant : variant.q;
       const sort = pick(["-likeCount", "-viewCount", "-publishedAt"]);
       let data = await getJSON(
         `https://api.sketchfab.com/v3/search?type=models` +
-        `&q=${encodeURIComponent(variant)}&count=24&sort_by=${sort}`
+        `&q=${encodeURIComponent(q)}&count=24&sort_by=${sort}`
       );
       for (let hop = rnd(3); hop > 0 && data?.next; hop--) {
         data = await getJSON(data.next);
       }
-      return sketchfabItems(data);
+      const items = sketchfabItems(data);
+      return variant.title ? items.filter((it) => variant.title.test(it.title)) : items;
     },
   },
 

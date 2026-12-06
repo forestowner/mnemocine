@@ -61,10 +61,10 @@ void main() {
 const GV_LINE_FS = `
 precision highp float;
 varying vec3 vC; varying float vZ;
-uniform vec3 uBg; uniform float uDist; uniform float uFog;
+uniform vec3 uBg; uniform float uDist; uniform float uFog; uniform float uAlpha;
 void main() {
   float far = clamp((-vZ - (uDist - 1.0)) / 2.0, 0.0, 1.0);
-  gl_FragColor = vec4(mix(vC, uBg, far * uFog), 1.0);
+  gl_FragColor = vec4(mix(vC, uBg, far * uFog), uAlpha);
 }`;
 
 const GV_POINT_VS = `
@@ -403,10 +403,20 @@ function gvRenderer(canvas, scene) {
       gl.uniform3fv(loc.uBg, bg);
       gl.uniform1f(loc.uFog, fog);
       gl.uniform2f(loc.uOff, offX, offY);
+      gl.uniform1f(loc.uAlpha, scene.alpha || 1);
+      /* translucent trajectories (attractors) glow where they're dense:
+         blended, so no depth test — the strands are meant to show through */
+      if (scene.alpha) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
       const off = gvBind(gl, progs.line, lineBuf,
         [["aA", 3], ["aB", 3], ["aSide", 2], ["aCol", 3], ["aW", 1]]);
       gl.drawArrays(gl.TRIANGLES, 0, lineCount);
       off();
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
     }
     if (pointCount) {
       const { p, loc } = progs.point;
