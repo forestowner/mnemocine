@@ -109,9 +109,12 @@ Categories are organized by practice intent, in seven groups:
 - **Design** — typography & lettering, posters, brand marks & ex libris,
   layout & editorial, abstract, ornament, maps, charts
 - **Geometry** — Platonic & Archimedean solids, stellations & compounds,
-  tori/knots/one-sided surfaces, surfaces & manifolds (minimal, parametric,
-  implicit), algebraic geometry (elliptic curves, Riemann surfaces,
-  Calabi–Yau, Kummer/Barth/Clebsch surfaces), four dimensions (polytopes,
+  tori/knots/one-sided surfaces, surfaces & manifolds (minimal surfaces
+  from Enneper to Henneberg, Bour, Richmond, Catalan and Scherk; eight
+  triply periodic minimal surfaces; superquadrics; Sievert; Costa from
+  Commons), algebraic geometry (elliptic curves, Riemann surfaces,
+  Calabi–Yau, Kummer/Barth/Clebsch/Togliatti/Chmutov surfaces, Herwig
+  Hauser's singular surfaces, Dupin cyclides, cross-cap, Whitney umbrella), four dimensions (polytopes,
   Clifford torus, Hopf fibration), non-Euclidean (hyperbolic tilings,
   pseudosphere), fractals, strange attractors (Lorenz, Rössler, Aizawa,
   Thomas, Halvorsen… as rotatable 3D trajectories; Hénon, Ikeda,
@@ -136,13 +139,14 @@ Most of the Geometry group barely exists in the archives — Commons holds
 21 Riemann-surface images, 10 Gosper curves, 2 Kummer surfaces — but
 these objects are formulas, so [generators.js](generators.js) draws them
 in the browser: parametric surfaces with lighting, implicit surfaces
-(gyroid and the other triply periodic minimal surfaces, Kummer, Barth,
-Clebsch, metaballs) raymarched per pixel from their formulas, convex hulls for the solids, first stellations and
+(gyroid and the other triply periodic minimal surfaces, Scherk, Kummer,
+Barth, Togliatti, Chmutov, Hauser's singular surfaces, metaballs)
+raymarched per pixel from their formulas, convex hulls for the solids, first stellations and
 compounds, 4D polytopes and the Hopf fibration in projection,
 escape-time and chaos-game fractals, L-system curves, 3D strange
 attractors integrated from their differential equations (Runge–Kutta,
 with a check that rejects periodic windows) and 2D chaotic maps, Poincaré-disk tilings by reflection, wallpaper groups.
-About 60 kinds, each with seeded variations (palette, camera,
+About 70 kinds (many with several forms), each with seeded variations (palette, camera,
 parameters). An item is stored as the string `gen:<kind>:<seed>` and
 re-rendered on demand, so history and downloads reproduce it exactly
 without keeping pixels. No library. Shapes with surfaces are drawn
@@ -186,6 +190,7 @@ Live now, no key needed:
 | Global Digital Heritage | their 3D-scan captures via `api.sketchfab.com` |
 | Sketchfab | model-search render thumbnails (Geometry group only), linking to the model page |
 | Generated | no network — shapes drawn from their formulas by [generators.js](generators.js), Geometry group only |
+| Tilings Encyclopedia | [tilings.math.uni-bielefeld.de](https://tilings.math.uni-bielefeld.de/), 252 substitution tilings, CC BY-NC-SA 2.0. No API, so `node scripts/build-tilings.mjs` indexes it once into [tilings-index.js](tilings-index.js) (names, patch images, discoverers); images are hotlinked and credited per caption. Their server sends no CORS headers, so downloads export these panels as linked cards |
 | Victoria & Albert Museum | `api.vam.ac.uk`, IIIF images — design and decorative arts (91k textiles, 66k ceramics, 45k costume, 20k posters) |
 | Wellcome Collection | `api.wellcomecollection.org`, IIIF images — anatomical and natural-history illustration |
 | Science Museum Group | `collection.sciencemuseumgroup.org.uk` — machines and instruments (6.3k microscopes, 4.5k cameras, 1.8k radios, 2.2k locomotives). Needs an explicit `Accept: application/json` header, otherwise it redirects to HTML; their CloudFront also rejects unknown user-agents, which looks like a 403 auth wall from `curl` but never affects a browser |

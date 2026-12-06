@@ -82,7 +82,7 @@ function recordSuccess(p) {
 /* ---------- pools ---------- */
 
 /* bump the version when provider queries or item shapes change so stale pools die */
-function poolStorageKey(key) { return "triptych.pool.v8." + key; }
+function poolStorageKey(key) { return "triptych.pool.v9." + key; }
 
 const ALL_CAT_IDS = new Set([
   "any",
@@ -960,7 +960,7 @@ async function loadExportImage(src) {
 /* Archives whose image servers send no CORS headers — embedding is
    impossible by browser policy, not by flakiness. */
 function embeddingBlocked(c) {
-  if (c.pid) return c.pid === "met" || c.pid === "cma";
+  if (c.pid) return c.pid === "met" || c.pid === "cma" || c.pid === "te";
   return /\bmet\b|cleveland/i.test(c.source || ""); // pre-pid history entries
 }
 
