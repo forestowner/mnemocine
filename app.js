@@ -148,11 +148,13 @@ async function nextItem(provider, cat) {
 
 /* ---------- rendering ---------- */
 
-function loadImage(imgEl, src) {
+/* src may be a "gen:" recipe (generators.js), rendered to a data URL here */
+async function loadImage(imgEl, src) {
+  const url = await resolveImageSrc(src);
   return new Promise((resolve, reject) => {
     imgEl.onload = () => resolve();
     imgEl.onerror = () => reject(new Error("image failed"));
-    imgEl.src = src;
+    imgEl.src = url;
   });
 }
 
@@ -914,7 +916,8 @@ function themeColors() {
 /* Re-fetch with crossOrigin so the canvas stays clean and exportable.
    Hosts that don't send CORS headers (the Met, Cleveland) fail here and
    their panel becomes a caption card instead. */
-function loadExportImage(src) {
+async function loadExportImage(src) {
+  src = await resolveImageSrc(src);
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";

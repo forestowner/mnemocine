@@ -216,7 +216,7 @@ const PROVIDERS = [
   {
     id: "sf",
     name: "Sketchfab",
-    weight: 0.5,
+    weight: 1,
     enabled: () => true,
     supports(cat) { return providerSupports(this.id, cat); },
     async fetchPool(cat) {
@@ -230,6 +230,31 @@ const PROVIDERS = [
         data = await getJSON(data.next);
       }
       return sketchfabItems(data);
+    },
+  },
+
+  /* ---- Generated (procedural mathematics, generators.js) ---------------- */
+  /* No network: each item is a seed. The pool mixes every generator the
+     category lists, and pictures are only rendered when a slot shows one. */
+  {
+    id: "gen",
+    name: "Generated",
+    weight: 1,
+    enabled: () => typeof GENERATORS === "object",
+    supports(cat) { return providerSupports(this.id, cat); },
+    async fetchPool(cat) {
+      const { effective } = pickVariant(this.id, cat);
+      const kinds = RECIPES[effective].gen;
+      return Array.from({ length: 12 }, () => {
+        const kind = pick(kinds);
+        const seed = 1 + rnd(2 ** 31 - 2);
+        return {
+          img: `gen:${kind}:${seed}`,
+          fallback: null,
+          title: generatedTitle(kind, seed),
+          link: generatedLink(kind, seed),
+        };
+      });
     },
   },
 
