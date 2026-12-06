@@ -297,6 +297,33 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
 
 /* ---------- triangle meshes (polyhedra, sponges, implicit surfaces) ---------- */
 
+function smoothItemNormals(items) {
+  let maxR = 1e-9;
+  for (const it of items) maxR = Math.max(maxR, vlen(it.a[3]), vlen(it.b[3]), vlen(it.c[3]));
+  const q = 2e4 / maxR;
+  const key = (r) => `${Math.round(r[0] * q)},${Math.round(r[1] * q)},${Math.round(r[2] * q)}`;
+  const acc = new Map();
+  for (const it of items) {
+    for (const v of [it.a, it.b, it.c]) {
+      const k = key(v[3]);
+      let s = acc.get(k);
+      if (!s) { s = [0, 0, 0]; acc.set(k, s); }
+      // winding is inconsistent, so agree with what is already there
+      const sg = vdot(s, it.n) < 0 ? -1 : 1;
+      s[0] += sg * it.n[0]; s[1] += sg * it.n[1]; s[2] += sg * it.n[2];
+    }
+  }
+  for (const it of items) {
+    let m = [0, 0, 0];
+    for (const v of [it.a, it.b, it.c]) {
+      const s = acc.get(key(v[3]));
+      const sg = vdot(s, it.n) < 0 ? -1 : 1;
+      m = vadd(m, vscale(vnorm(s), sg));
+    }
+    if (vlen(m) > 1e-6) it.n = vnorm(m);
+  }
+}
+
 /* tris: [{ a, b, c, tone, e }] — e is a bitmask of the triangle's edges
    that are real polygon edges (1 = ab, 2 = bc, 4 = ca) and get outlined */
 function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
@@ -329,6 +356,10 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
     }
     return;
   }
+  // curved (implicit) surfaces: light each facet with the average of its
+  // corners' shared normals, not its own — marching tetrahedra leaves many
+  // thin slivers whose individual normals read as crumpled foil
+  if (edgeW === 0) smoothItemNormals(items);
   items.sort((p, q) => q.depth - p.depth);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -560,10 +591,32 @@ function implicitTris(F, bound, N, opts = {}) {
             P[a][2] + (P[b][2] - P[a][2]) * t];
   };
   const clip = opts.clipR ? opts.clipR * opts.clipR : 0;
+  /* cut triangles exactly along the clipping sphere instead of dropping
+     whole ones, which left a saw-toothed rim */
+  const g = (p) => vdot(p, p) - clip;
+  const cut = (p, q) => {
+    const gp = g(p), gq = g(q), t = gp / (gp - gq);
+    return vadd(p, vscale(vsub(q, p), t));
+  };
   const push = (a, b, c) => {
     if (clip) {
-      const m = vscale(vadd(vadd(a, b), c), 1 / 3);
-      if (vdot(m, m) > clip) return;
+      const P = [a, b, c];
+      const ins = P.filter((p) => g(p) <= 0);
+      if (ins.length === 0) return;
+      if (ins.length === 1) {
+        const i = P.findIndex((p) => g(p) <= 0);
+        const p = P[i], q = P[(i + 1) % 3], r = P[(i + 2) % 3];
+        tris.push({ a: p, b: cut(p, q), c: cut(p, r), tone: 0, e: 0 });
+        return;
+      }
+      if (ins.length === 2) {
+        const o = P.findIndex((p) => g(p) > 0);
+        const q = P[(o + 1) % 3], r = P[(o + 2) % 3], out = P[o];
+        const qo = cut(q, out), ro = cut(r, out);
+        tris.push({ a: q, b: r, c: ro, tone: 0, e: 0 });
+        tris.push({ a: q, b: ro, c: qo, tone: 0, e: 0 });
+        return;
+      }
     }
     tris.push({ a, b, c, tone: 0, e: 0 });
   };
@@ -592,6 +645,12 @@ function implicitTris(F, bound, N, opts = {}) {
     }
   }
   return tris;
+}
+
+/* polynomial smooth maximum, blending over width k */
+function smoothMax(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + (h * h * k) / 4;
 }
 
 /* the triangle count grows with the square of the grid size; past ~45k
@@ -1672,14 +1731,18 @@ Object.assign(GENERATORS, {
     wikiFor: (p) => TPMS[p.form][1],
     render(ctx, p, rng, pal, W, H) {
       const f = TPMS[p.form][2];
-      const b = Math.PI * p.cells;
+      // a thickened sheet needs a fine grid to stay smooth; more than one
+      // cell of it forces the grid too coarse under the triangle budget
+      const b = Math.PI * (p.sheet ? 1 : p.cells);
       const R2 = (b * 0.97) ** 2;
       const F = (x, y, z) => {
-        let v = p.sheet ? Math.abs(f(x, y, z)) - 0.32 : f(x, y, z);
-        if (p.ball) v = Math.max(v, x * x + y * y + z * z - R2);
+        let v = p.sheet ? Math.abs(f(x, y, z)) - 0.45 : f(x, y, z);
+        // a hard max() leaves a sharp rim the grid renders as a saw blade;
+        // the smooth maximum rounds it over a width the grid can resolve
+        if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.35);
         return v;
       };
-      const tris = toneTris(implicitMesh(F, b, p.cells > 1.5 ? 50 : 42), rng);
+      const tris = toneTris(implicitMesh(F, b, p.sheet ? 56 : p.cells > 1.5 ? 50 : 42), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
     },
   },

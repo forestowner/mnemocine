@@ -191,8 +191,12 @@ function gvNormals(pos, smooth) {
       // keep the facet's own normal across creases sharper than ~70°
       const f = face.subarray(t * 3, t * 3 + 3);
       const l = Math.hypot(a[0], a[1], a[2]) || 1;
-      const dot = Math.abs(a[0] * f[0] + a[1] * f[1] + a[2] * f[2]) / l;
-      const n = dot > 0.35 ? [a[0] / l, a[1] / l, a[2] / l] : f;
+      const d = (a[0] * f[0] + a[1] * f[1] + a[2] * f[2]) / l;
+      // turn the shared normal to this facet's side: with mixed signs at
+      // its corners, the interpolated normal passes through zero mid-face
+      // and paints false creases and highlights
+      const sg = d < 0 ? -1 : 1;
+      const n = Math.abs(d) > 0.35 ? [sg * a[0] / l, sg * a[1] / l, sg * a[2] / l] : f;
       out.set(n, t * 9 + k * 3);
     }
   }
