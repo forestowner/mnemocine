@@ -113,7 +113,10 @@ Categories are organized by practice intent, in seven groups:
   implicit), algebraic geometry (elliptic curves, Riemann surfaces,
   Calabi–Yau, Kummer/Barth/Clebsch surfaces), four dimensions (polytopes,
   Clifford torus, Hopf fibration), non-Euclidean (hyperbolic tilings,
-  pseudosphere), fractals, curves & attractors, tilings & patterns
+  pseudosphere), fractals, strange attractors (Lorenz, Rössler, Aizawa,
+  Thomas, Halvorsen… as rotatable 3D trajectories; Hénon, Ikeda,
+  Clifford, de Jong… as density plots), curves & harmonographs, tilings
+  & patterns
 - **Archive** — paintings, photographs, portraits, manuscripts,
   architecture, objects & artifacts
 
@@ -132,20 +135,27 @@ No build step, no dependencies — a handful of static files.
 Most of the Geometry group barely exists in the archives — Commons holds
 21 Riemann-surface images, 10 Gosper curves, 2 Kummer surfaces — but
 these objects are formulas, so [generators.js](generators.js) draws them
-in the browser: parametric and implicit surfaces (marching tetrahedra)
-with lighting, convex hulls for the solids, first stellations and
+in the browser: parametric surfaces with lighting, implicit surfaces
+(gyroid and the other triply periodic minimal surfaces, Kummer, Barth,
+Clebsch, metaballs) raymarched per pixel from their formulas, convex hulls for the solids, first stellations and
 compounds, 4D polytopes and the Hopf fibration in projection,
-escape-time and chaos-game fractals, L-system curves, strange
-attractors, Poincaré-disk tilings by reflection, wallpaper groups.
-About 45 kinds, each with seeded variations (palette, camera,
+escape-time and chaos-game fractals, L-system curves, 3D strange
+attractors integrated from their differential equations (Runge–Kutta,
+with a check that rejects periodic windows) and 2D chaotic maps, Poincaré-disk tilings by reflection, wallpaper groups.
+About 60 kinds, each with seeded variations (palette, camera,
 parameters). An item is stored as the string `gen:<kind>:<seed>` and
 re-rendered on demand, so history and downloads reproduce it exactly
 without keeping pixels. No library. Shapes with surfaces are drawn
 through WebGL when the browser has it (the same renderer as the 3D
 viewer), because a depth buffer resolves faces that pass through each
 other — compounds, Boy's surface — where canvas painter's sorting
-staircases them; everything else, and the fallback, is canvas 2D. Every
-image takes 10–900 ms. Each generated item links to the
+staircases them; everything else, and the fallback, is canvas 2D.
+Implicit surfaces skip meshing altogether: their formula is compiled into
+a fragment shader and raymarched — stepping by F/|∇F| (these fields aren't
+true distances), then pinning the crossing by bisection — so the surface,
+its normals and its colour are exact at every pixel, with nothing to
+facet. Without WebGL they fall back to a marching-tetrahedra mesh shaded
+with the formula's gradient. Every image takes 10–900 ms. Each generated item links to the
 Wikipedia article for what it shows.
 
 ## Run it

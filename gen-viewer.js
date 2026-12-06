@@ -61,10 +61,10 @@ void main() {
 const GV_LINE_FS = `
 precision highp float;
 varying vec3 vC; varying float vZ;
-uniform vec3 uBg; uniform float uDist; uniform float uFog;
+uniform vec3 uBg; uniform float uDist; uniform float uFog; uniform float uAlpha;
 void main() {
   float far = clamp((-vZ - (uDist - 1.0)) / 2.0, 0.0, 1.0);
-  gl_FragColor = vec4(mix(vC, uBg, far * uFog), 1.0);
+  gl_FragColor = vec4(mix(vC, uBg, far * uFog), uAlpha);
 }`;
 
 const GV_POINT_VS = `
@@ -88,6 +88,161 @@ void main() {
   float far = clamp((-vZ - (uDist - 1.0)) / 2.0, 0.0, 1.0);
   gl_FragColor = vec4(mix(vC, uBg, far * uFog), 1.0);
 }`;
+
+/* ---- implicit surfaces: raymarched per pixel, no mesh ----
+   The field F is not a true distance (a gyroid's value isn't the distance
+   to the gyroid), so each step is F/|grad F| — a distance estimate —
+   clamped, and the crossing is pinned by bisection once F changes sign. */
+const GV_SDF_VS = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+
+const gvSdfFS = (field) => `
+precision highp float;
+uniform vec2 uRes; uniform float uF; uniform float uAspect; uniform vec2 uOff;
+uniform mat3 uM; uniform vec3 uO;
+uniform vec3 uS0; uniform vec3 uS1; uniform vec3 uS2;
+uniform vec3 uL; uniform vec3 uH; uniform vec3 uAxis;
+uniform float uGloss; uniform float uRadial; uniform float uBound; uniform float uBall;
+uniform vec2 uTone;
+const float PHI = 1.6180339887;
+float smax(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return max(a, b) + h * h * k * 0.25;
+}
+${field}
+vec3 ramp(float t) {
+  t = clamp(t, 0.0, 1.0);
+  return t < 0.5 ? mix(uS0, uS1, t * 2.0) : mix(uS1, uS2, t * 2.0 - 1.0);
+}
+/* value and gradient from four samples on a tetrahedron */
+vec4 FG(vec3 p, float h) {
+  vec2 k = vec2(1.0, -1.0);
+  float a = F(p + k.xyy * h), b = F(p + k.yyx * h), c = F(p + k.yxy * h), d = F(p + k.xxx * h);
+  return vec4((k.xyy * a + k.yyx * b + k.yxy * c + k.xxx * d) / (4.0 * h), (a + b + c + d) * 0.25);
+}
+bool domain(vec3 o, vec3 d, out float t0, out float t1) {
+  if (uBall > 0.5) {
+    float b = dot(o, d), c = dot(o, o) - uBound * uBound, h = b * b - c;
+    if (h < 0.0) return false;
+    h = sqrt(h); t0 = -b - h; t1 = -b + h;
+    return t1 > 0.0;
+  }
+  vec3 inv = 1.0 / d, a = (-uBound - o) * inv, b = (uBound - o) * inv;
+  vec3 lo = min(a, b), hi = max(a, b);
+  t0 = max(max(lo.x, lo.y), lo.z); t1 = min(min(hi.x, hi.y), hi.z);
+  return t1 > max(t0, 0.0);
+}
+void main() {
+  vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0 - uOff;
+  vec3 d = normalize(uM * vec3(ndc.x * uAspect / uF, ndc.y / uF, -1.0));
+  vec3 o = uO;
+  float t0, t1;
+  if (!domain(o, d, t0, t1)) discard;
+  float h = uBound * 0.0015;
+  float t = max(t0, 0.0);
+  vec4 fg = FG(o + d * t, h);
+  float pf = fg.w, pt = t;
+  bool hit = false;
+  for (int i = 0; i < 600; i++) {
+    t += clamp(abs(fg.w) / max(length(fg.xyz), 1e-4) * 0.5, uBound * 0.0015, uBound * 0.04);
+    if (t > t1) break;
+    fg = FG(o + d * t, h);
+    if (fg.w * pf < 0.0) { hit = true; break; }
+    pf = fg.w; pt = t;
+  }
+  if (!hit) discard;
+  float a = pt, b = t, fa = pf;
+  for (int i = 0; i < 16; i++) {
+    float m = 0.5 * (a + b), fm = F(o + d * m);
+    if (fm * fa > 0.0) { a = m; fa = fm; } else { b = m; }
+  }
+  vec3 p = o + d * (0.5 * (a + b));
+  // normal into view space (M is a scaled rotation: its transpose inverts it)
+  vec3 n = normalize(normalize(FG(p, h * 0.5).xyz) * uM);
+  float v = uRadial > 0.5 ? length(p) : dot(p, uAxis);
+  vec3 base = ramp(0.1 + 0.85 * (v - uTone.x) / max(uTone.y - uTone.x, 1e-6));
+  float diff = abs(dot(n, uL));
+  float spec = pow(abs(dot(n, uH)), 40.0) * uGloss;
+  gl_FragColor = vec4(min(base * (0.16 + 0.84 * pow(diff, 0.85)) + spec, 1.0), 1.0);
+}`;
+
+/* the gvRenderer API, for a raymarched field */
+function gvSdfRenderer(gl, scene, light) {
+  const sd = scene.sdf;
+  let prog;
+  try {
+    prog = gvProgram(gl, GV_SDF_VS, gvSdfFS(sd.glsl));
+  } catch (err) {
+    console.warn("3D renderer (field):", err);
+    return null;
+  }
+  const quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+  const bg = gvRgb(scene.pal.bgRgb);
+  const stops = scene.pal.rgb.map(gvRgb);
+  const C = sd.columns;
+  // A = Rcam^T · flip-z: from the still's (z-flipped) camera space to model space
+  const A = (i, j) => C[i][j] * (j === 2 ? -1 : 1);
+  const R0 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+  const draw = (w, h, R, zoom = 1, fit = null) => {
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(bg[0], bg[1], bg[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    const aspect = w / h;
+    const sphere = 0.82 * Math.sqrt(GV_DIST * GV_DIST - 1) * zoom;
+    const f = fit ? fit.f : aspect >= 1 ? sphere : sphere * aspect;
+    const off = fit ? fit.off : [0, 0];
+    // view -> model: p = c + M (q + D z), M = maxR · A · R^T
+    const M = new Float32Array(9);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      let v = 0;
+      for (let k = 0; k < 3; k++) v += A(i, k) * R[k * 3 + j];
+      M[j * 3 + i] = sd.maxR * v;
+    }
+    const O = [0, 1, 2].map((i) => sd.center[i] + GV_DIST * M[6 + i]);
+    const { p, loc } = prog;
+    gl.useProgram(p);
+    gl.uniform2f(loc.uRes, w, h);
+    gl.uniform1f(loc.uF, f);
+    gl.uniform1f(loc.uAspect, aspect);
+    gl.uniform2f(loc.uOff, off[0], off[1]);
+    gl.uniformMatrix3fv(loc.uM, false, M);
+    gl.uniform3fv(loc.uO, O);
+    gl.uniform3fv(loc.uS0, stops[0]);
+    gl.uniform3fv(loc.uS1, stops[1]);
+    gl.uniform3fv(loc.uS2, stops[2]);
+    gl.uniform3fv(loc.uL, light.L);
+    gl.uniform3fv(loc.uH, light.H);
+    gl.uniform3fv(loc.uAxis, sd.axis);
+    gl.uniform1f(loc.uGloss, sd.gloss);
+    gl.uniform1f(loc.uRadial, sd.radial ? 1 : 0);
+    gl.uniform1f(loc.uBound, sd.bound);
+    gl.uniform1f(loc.uBall, sd.ball ? 1 : 0);
+    gl.uniform2f(loc.uTone, sd.tone[0], sd.tone[1]);
+    const offB = gvBind(gl, prog, quad, [["aPos", 2]]);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    offB();
+  };
+
+  const fitStill = (w, h, frame) => {
+    const aspect = w / h;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of scene.points) {
+      const k = 1 / (GV_DIST - q[2]);
+      x0 = Math.min(x0, q[0] * k); x1 = Math.max(x1, q[0] * k);
+      y0 = Math.min(y0, q[1] * k); y1 = Math.max(y1, q[1] * k);
+    }
+    const f = Math.min((2 * frame * aspect) / (x1 - x0 || 1), (2 * frame) / (y1 - y0 || 1));
+    return { f, off: [-((x0 + x1) / 2) * (f / aspect), -((y0 + y1) / 2) * f] };
+  };
+
+  return {
+    draw, fitStill, R0, fourD: null, update4D() {}, mode: "3d", advance4D() {},
+    destroy() { gl.getExtension("WEBGL_lose_context")?.loseContext(); },
+  };
+}
 
 const GV_DIST = 3.4;            // eye distance, in shape radii — as the stills
 const GV_LIGHT = [-0.45, 0.6, 0.65];
@@ -216,6 +371,12 @@ const gvRgb = (c) => [c[0] / 255, c[1] / 255, c[2] / 255];
 function gvRenderer(canvas, scene) {
   const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
   if (!gl) return null;
+  if (scene.sdf) {
+    const l = Math.hypot(...GV_LIGHT);
+    const L = GV_LIGHT.map((x) => x / l);
+    const hv = [L[0], L[1], L[2] + 1], hl = Math.hypot(...hv);
+    return gvSdfRenderer(gl, scene, { L, H: hv.map((x) => x / hl) });
+  }
 
   let progs;
   try {
@@ -291,7 +452,14 @@ function gvRenderer(canvas, scene) {
           col.set(c, t * 9 + k * 3);
         }
       }
-      const nrm = gvNormals(pos, scene.smooth);
+      // exact normals when the generator supplied them (implicit surfaces)
+      let nrm;
+      if (scene.nrm && scene.nrm.length === nT * 3) {
+        nrm = new Float32Array(nT * 9);
+        scene.nrm.forEach((n, i) => nrm.set(n, i * 3));
+      } else {
+        nrm = gvNormals(pos, scene.smooth);
+      }
       const inter = new Float32Array(nT * 3 * 9);
       for (let v = 0; v < nT * 3; v++) {
         inter.set(pos.subarray(v * 3, v * 3 + 3), v * 9);
@@ -403,10 +571,20 @@ function gvRenderer(canvas, scene) {
       gl.uniform3fv(loc.uBg, bg);
       gl.uniform1f(loc.uFog, fog);
       gl.uniform2f(loc.uOff, offX, offY);
+      gl.uniform1f(loc.uAlpha, scene.alpha || 1);
+      /* translucent trajectories (attractors) glow where they're dense:
+         blended, so no depth test — the strands are meant to show through */
+      if (scene.alpha) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      }
       const off = gvBind(gl, progs.line, lineBuf,
         [["aA", 3], ["aB", 3], ["aSide", 2], ["aCol", 3], ["aW", 1]]);
       gl.drawArrays(gl.TRIANGLES, 0, lineCount);
       off();
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
     }
     if (pointCount) {
       const { p, loc } = progs.point;
@@ -598,7 +776,7 @@ function openGeneratedViewer(src) {
    resolves them per pixel. Returns a data URL, or null to fall back. */
 function renderGeneratedGL(src, W, H) {
   const scene = captureGenerated(src);
-  if (!scene || !scene.tris.length) return null; // lines-only stills stay on canvas
+  if (!scene || (!scene.tris.length && !scene.sdf)) return null; // lines-only stills stay on canvas
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;

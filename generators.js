@@ -346,9 +346,11 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
     // polyhedra and sponges keep their flat faces
     genCapture.smooth = edgeW === 0;
     genCapture.gloss = opts.gloss ?? 0.35;
+    if (items[0]?.nr) genCapture.nrm = [];
     for (const it of items) {
       const base = ramp(pal, it.t.tone);
       captureTri(it.a[3], it.b[3], it.c[3], base);
+      if (it.nr) genCapture.nrm.push(...it.nr.map(capPos));
       const e = it.t.e;
       if (e && edgeW > 0) {
         const dark = base.map((x) => x * 0.42);
@@ -362,7 +364,15 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
   // curved (implicit) surfaces: light each facet with the average of its
   // corners' shared normals, not its own — marching tetrahedra leaves many
   // thin slivers whose individual normals read as crumpled foil
-  if (edgeW === 0) smoothItemNormals(items);
+  if (tris[0]?.na) {
+    // exact (gradient) normals from the implicit function, rotated with
+    // the camera; the camera's rotate() also re-centres, so undo that
+    const rot = (n) => vsub(camera.rotate(vadd(n, camera.center)), camera.rotate(camera.center));
+    for (const it of items) {
+      it.nr = [rot(it.t.na), rot(it.t.nb), rot(it.t.nc)];
+      it.n = vnorm(vadd(vadd(it.nr[0], it.nr[1]), it.nr[2]));
+    }
+  } else if (edgeW === 0) smoothItemNormals(items);
   items.sort((p, q) => q.depth - p.depth);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -581,48 +591,83 @@ const CUBE_TETS = [[0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6],
 
 function implicitTris(F, bound, N, opts = {}) {
   const n1 = N + 1;
-  const coord = (i) => -bound + (2 * bound * i) / N;
+  const step = (2 * bound) / N;
+  const coord = (i) => -bound + step * i;
   const vals = new Float32Array(n1 * n1 * n1);
   for (let i = 0; i < n1; i++) for (let j = 0; j < n1; j++) for (let k = 0; k < n1; k++) {
     vals[(i * n1 + j) * n1 + k] = F(coord(i), coord(j), coord(k));
   }
-  const tris = [];
-  const P = new Array(4), Vv = new Array(4);
-  const edge = (a, b) => {
-    const t = Vv[a] / (Vv[a] - Vv[b]);
-    return [P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t,
-            P[a][2] + (P[b][2] - P[a][2]) * t];
+
+  /* The exact normal of F = 0 is F's gradient — far better than anything
+     estimated from the mesh, whose thin sliver facets point every which
+     way and showed up as specks, cracks and dimpled caps. */
+  const h = step * 0.25;
+  const normalAt = (p) => {
+    const [x, y, z] = p;
+    return vnorm([F(x + h, y, z) - F(x - h, y, z),
+                  F(x, y + h, z) - F(x, y - h, z),
+                  F(x, y, z + h) - F(x, y, z - h)]);
   };
+
+  /* Vertices are shared through a cache keyed by grid edge, so
+     neighbouring tetrahedra use the identical point and normal. (Snapping
+     near-corner crossings onto the corner, to kill slivers, was tried:
+     it folds tiny triangles over and pits the surface. With gradient
+     normals the slivers shade correctly anyway.) */
+  const cache = new Map();
+  const cornerIdx = (ii, jj, kk) => (ii * n1 + jj) * n1 + kk;
+  const vertex = (ga, gb, pa, pb, va, vb) => {
+    const t = va / (va - vb);
+    const key = Math.min(ga, gb) * n1 * n1 * n1 + Math.max(ga, gb);
+    let v = cache.get(key);
+    if (!v) {
+      const p = [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t,
+                 pa[2] + (pb[2] - pa[2]) * t];
+      v = { p, n: normalAt(p) };
+      cache.set(key, v);
+    }
+    return v;
+  };
+
+  const tris = [];
   const clip = opts.clipR ? opts.clipR * opts.clipR : 0;
   /* cut triangles exactly along the clipping sphere instead of dropping
      whole ones, which left a saw-toothed rim */
-  const g = (p) => vdot(p, p) - clip;
-  const cut = (p, q) => {
-    const gp = g(p), gq = g(q), t = gp / (gp - gq);
-    return vadd(p, vscale(vsub(q, p), t));
+  const g = (v) => vdot(v.p, v.p) - clip;
+  const cut = (u, w) => {
+    const gu = g(u), gw = g(w), t = gu / (gu - gw);
+    return { p: vadd(u.p, vscale(vsub(w.p, u.p), t)),
+             n: vnorm(vadd(vscale(u.n, 1 - t), vscale(w.n, t))) };
+  };
+  const emit = (a, b, c) => {
+    if (a === b || b === c || a === c) return; // degenerate (vertex on a corner)
+    tris.push({ a: a.p, b: b.p, c: c.p, na: a.n, nb: b.n, nc: c.n, tone: 0, e: 0 });
   };
   const push = (a, b, c) => {
     if (clip) {
-      const P = [a, b, c];
-      const ins = P.filter((p) => g(p) <= 0);
+      const V = [a, b, c];
+      const ins = V.filter((v) => g(v) <= 0);
       if (ins.length === 0) return;
       if (ins.length === 1) {
-        const i = P.findIndex((p) => g(p) <= 0);
-        const p = P[i], q = P[(i + 1) % 3], r = P[(i + 2) % 3];
-        tris.push({ a: p, b: cut(p, q), c: cut(p, r), tone: 0, e: 0 });
+        const i = V.findIndex((v) => g(v) <= 0);
+        const p = V[i], q = V[(i + 1) % 3], r = V[(i + 2) % 3];
+        emit(p, cut(p, q), cut(p, r));
         return;
       }
       if (ins.length === 2) {
-        const o = P.findIndex((p) => g(p) > 0);
-        const q = P[(o + 1) % 3], r = P[(o + 2) % 3], out = P[o];
+        const o = V.findIndex((v) => g(v) > 0);
+        const q = V[(o + 1) % 3], r = V[(o + 2) % 3], out = V[o];
         const qo = cut(q, out), ro = cut(r, out);
-        tris.push({ a: q, b: r, c: ro, tone: 0, e: 0 });
-        tris.push({ a: q, b: ro, c: qo, tone: 0, e: 0 });
+        emit(q, r, ro);
+        emit(q, ro, qo);
         return;
       }
     }
-    tris.push({ a, b, c, tone: 0, e: 0 });
+    emit(a, b, c);
   };
+
+  const P = new Array(4), Vv = new Array(4), G = new Array(4);
+  const ev = (a, b) => vertex(G[a], G[b], P[a], P[b], Vv[a], Vv[b]);
   for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (let k = 0; k < N; k++) {
     for (const tet of CUBE_TETS) {
       let inside = 0;
@@ -630,7 +675,8 @@ function implicitTris(F, bound, N, opts = {}) {
         const o = CUBE_CORNERS[tet[m]];
         const ii = i + o[0], jj = j + o[1], kk = k + o[2];
         P[m] = [coord(ii), coord(jj), coord(kk)];
-        Vv[m] = vals[(ii * n1 + jj) * n1 + kk];
+        G[m] = cornerIdx(ii, jj, kk);
+        Vv[m] = vals[G[m]];
         if (Vv[m] < 0) inside |= 1 << m;
       }
       if (inside === 0 || inside === 15) continue;
@@ -638,10 +684,10 @@ function implicitTris(F, bound, N, opts = {}) {
       const out = [0, 1, 2, 3].filter((m) => !(inside & (1 << m)));
       if (ins.length === 1 || out.length === 1) {
         const [lone, others] = ins.length === 1 ? [ins[0], out] : [out[0], ins];
-        push(edge(lone, others[0]), edge(lone, others[1]), edge(lone, others[2]));
+        push(ev(lone, others[0]), ev(lone, others[1]), ev(lone, others[2]));
       } else {
         const [a, b] = ins, [c, d] = out;
-        const p1 = edge(a, c), p2 = edge(a, d), p3 = edge(b, d), p4 = edge(b, c);
+        const p1 = ev(a, c), p2 = ev(a, d), p3 = ev(b, d), p4 = ev(b, c);
         push(p1, p2, p3);
         push(p1, p3, p4);
       }
@@ -650,17 +696,44 @@ function implicitTris(F, bound, N, opts = {}) {
   return tris;
 }
 
+/* Capture for implicit surfaces: rather than a mesh, hand the viewer the
+   field itself (as GLSL) to raymarch per pixel — exact surface, normals and
+   colour, nothing to facet. Consumes the same random draws in the same
+   order as the canvas path (tone axis, radial flag, camera); the camera is
+   fitted to a coarse mesh that exists only for framing. */
+const glf = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+
+function captureImplicit(F, glsl, dom, rng, pal, W, H, fill, gloss) {
+  const axis = vnorm([rng() - 0.5, rng() - 0.5, rng() - 0.5]);
+  const radial = rng() < 0.4;
+  const pts = implicitTris(F, dom.box, 24, dom.clipR ? { clipR: dom.clipR } : {}).map((t) => t.a);
+  const camera = makeCamera(pts, rng, W, H, fill);
+  let lo = Infinity, hi = -Infinity;
+  for (const q of pts) {
+    const v = radial ? vlen(q) : vdot(q, axis);
+    lo = Math.min(lo, v); hi = Math.max(hi, v);
+  }
+  genCapture.sdf = {
+    glsl, axis, radial, tone: [lo, hi], gloss,
+    ball: dom.ball || 0, bound: dom.ball || dom.box,
+    columns: camera.columns, center: camera.center, maxR: camera.maxR,
+  };
+  genCapture.frame = camera.frame;
+  genCapture.points = pts.map((q) => capPos(camera.rotate(q)).map((x) => x / camera.maxR));
+}
+
 /* polynomial smooth maximum, blending over width k */
 function smoothMax(a, b, k) {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
   return Math.max(a, b) + (h * h * k) / 4;
 }
 
-/* the triangle count grows with the square of the grid size; past ~45k
-   the canvas fill gets slow, so re-mesh coarser when a surface is busy */
+/* the triangle count grows with the square of the grid size. WebGL draws
+   100k easily (stills and viewer both use it); the canvas fallback is
+   slower but still finishes. Past the budget, re-mesh coarser. */
 function implicitMesh(F, bound, N, opts) {
   let tris = implicitTris(F, bound, N, opts);
-  const MAX = 45000;
+  const MAX = 100000;
   if (tris.length > MAX) {
     tris = implicitTris(F, bound, Math.max(18, Math.floor(N * Math.sqrt(MAX / tris.length))), opts);
   }
@@ -1569,17 +1642,22 @@ function tetrixTris(level) {
 
 const TPMS = {
   gyroid: ["Gyroid", "Gyroid",
-    (x, y, z) => sin(x) * cos(y) + sin(y) * cos(z) + sin(z) * cos(x)],
+    (x, y, z) => sin(x) * cos(y) + sin(y) * cos(z) + sin(z) * cos(x),
+    "sin(p.x)*cos(p.y)+sin(p.y)*cos(p.z)+sin(p.z)*cos(p.x)"],
   schwarzP: ["Schwarz P surface", "Schwarz_minimal_surface",
-    (x, y, z) => cos(x) + cos(y) + cos(z)],
+    (x, y, z) => cos(x) + cos(y) + cos(z),
+    "cos(p.x)+cos(p.y)+cos(p.z)"],
   schwarzD: ["Schwarz D surface", "Schwarz_minimal_surface",
     (x, y, z) => sin(x) * sin(y) * sin(z) + sin(x) * cos(y) * cos(z) +
-                 cos(x) * sin(y) * cos(z) + cos(x) * cos(y) * sin(z)],
+                 cos(x) * sin(y) * cos(z) + cos(x) * cos(y) * sin(z),
+    "sin(p.x)*sin(p.y)*sin(p.z)+sin(p.x)*cos(p.y)*cos(p.z)+cos(p.x)*sin(p.y)*cos(p.z)+cos(p.x)*cos(p.y)*sin(p.z)"],
   neovius: ["Neovius surface", "Neovius_surface",
-    (x, y, z) => 3 * (cos(x) + cos(y) + cos(z)) + 4 * cos(x) * cos(y) * cos(z)],
+    (x, y, z) => 3 * (cos(x) + cos(y) + cos(z)) + 4 * cos(x) * cos(y) * cos(z),
+    "3.0*(cos(p.x)+cos(p.y)+cos(p.z))+4.0*cos(p.x)*cos(p.y)*cos(p.z)"],
   iwp: ["I-WP surface", "Triply_periodic_minimal_surface",
     (x, y, z) => 2 * (cos(x) * cos(y) + cos(y) * cos(z) + cos(z) * cos(x)) -
-                 (cos(2 * x) + cos(2 * y) + cos(2 * z))],
+                 (cos(2 * x) + cos(2 * y) + cos(2 * z)),
+    "2.0*(cos(p.x)*cos(p.y)+cos(p.y)*cos(p.z)+cos(p.z)*cos(p.x))-(cos(2.0*p.x)+cos(2.0*p.y)+cos(2.0*p.z))"],
 };
 
 const ALGEBRAIC = {
@@ -1587,22 +1665,27 @@ const ALGEBRAIC = {
     const p2 = PHI * PHI, r = x * x + y * y + z * z - 1;
     return 4 * (p2 * x * x - y * y) * (p2 * y * y - z * z) * (p2 * z * z - x * x) -
            (1 + 2 * PHI) * r * r;
-  }],
+  }, `float p2 = PHI*PHI, r = dot(p,p) - 1.0;
+      return 4.0*(p2*x*x-y*y)*(p2*y*y-z*z)*(p2*z*z-x*x) - (1.0+2.0*PHI)*r*r;`],
   kummer: ["Kummer quartic surface", "Kummer_surface", 3.2, 3, (x, y, z) => {
     const mu2 = 1.3, lam = (3 * mu2 - 1) / (3 - mu2), s2 = Math.SQRT2;
     const r = x * x + y * y + z * z - mu2;
     return r * r - lam * (1 - z - s2 * x) * (1 - z + s2 * x) * (1 + z + s2 * y) * (1 + z - s2 * y);
-  }],
+  }, `float mu2 = 1.3, lam = (3.0*mu2-1.0)/(3.0-mu2), s2 = 1.41421356, r = dot(p,p) - mu2;
+      return r*r - lam*(1.0-z-s2*x)*(1.0-z+s2*x)*(1.0+z+s2*y)*(1.0+z-s2*y);`],
   clebsch: ["Clebsch diagonal cubic surface", "Clebsch_surface", 2.6, 2.5, (x, y, z) => {
     const s = x + y + z + 1;
     return x * x * x + y * y * y + z * z * z + 1 - s * s * s;
-  }],
+  }, `float s = x+y+z+1.0; return x*x*x+y*y*y+z*z*z+1.0-s*s*s;`],
   cayley: ["Cayley nodal cubic surface", "Cayley's_nodal_cubic_surface", 2.6, 2.5,
-    (x, y, z) => y * z + x * z + x * y + x * y * z],
+    (x, y, z) => y * z + x * z + x * y + x * y * z,
+    `return y*z+x*z+x*y+x*y*z;`],
   tangle: ["Tanglecube, a quartic surface", "Quartic_surface", 3, 0,
-    (x, y, z) => x ** 4 - 5 * x * x + y ** 4 - 5 * y * y + z ** 4 - 5 * z * z + 11.8],
+    (x, y, z) => x ** 4 - 5 * x * x + y ** 4 - 5 * y * y + z ** 4 - 5 * z * z + 11.8,
+    `return x*x*x*x-5.0*x*x+y*y*y*y-5.0*y*y+z*z*z*z-5.0*z*z+11.8;`],
   roman: ["Steiner's Roman surface", "Roman_surface", 0.62, 0,
-    (x, y, z) => x * x * y * y + y * y * z * z + z * z * x * x - x * y * z],
+    (x, y, z) => x * x * y * y + y * y * z * z + z * z * x * x - x * y * z,
+    `return x*x*y*y+y*y*z*z+z*z*x*x-x*y*z;`],
 };
 
 /* ---------- complex helpers (Calabi–Yau) ---------- */
@@ -1742,10 +1825,18 @@ Object.assign(GENERATORS, {
         let v = p.sheet ? Math.abs(f(x, y, z)) - 0.45 : f(x, y, z);
         // a hard max() leaves a sharp rim the grid renders as a saw blade;
         // the smooth maximum rounds it over a width the grid can resolve
-        if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.35);
+        if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.7);
         return v;
       };
-      const tris = toneTris(implicitMesh(F, b, p.sheet ? 56 : p.cells > 1.5 ? 50 : 42), rng);
+      if (genCapture) {
+        const glsl = `float F(vec3 p) { float v = ${TPMS[p.form][3]};` +
+          (p.sheet ? " v = abs(v) - 0.45;" : "") +
+          (p.ball ? ` v = smax(v, (dot(p, p) - ${glf(R2)}) / ${glf(2 * b)}, 0.7);` : "") +
+          " return v; }";
+        captureImplicit(F, glsl, { box: b, ball: p.ball ? b : 0 }, rng, pal, W, H, 0.4, 0.4);
+        return;
+      }
+      const tris = toneTris(implicitMesh(F, b, p.sheet ? 64 : p.cells > 1.5 ? 68 : 60), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
     },
   },
@@ -1767,7 +1858,14 @@ Object.assign(GENERATORS, {
         }
         return 1 - s;
       };
-      const tris = toneTris(implicitMesh(F, 2.3, 46), rng);
+      if (genCapture) {
+        const terms = p.balls.map((b) =>
+          `d = p - vec3(${b.c.map(glf).join(", ")}); s += ${glf(b.r * b.r)} / (dot(d, d) + 1e-6);`);
+        const glsl = `float F(vec3 p) { float s = 0.0; vec3 d; ${terms.join(" ")} return 1.0 - s; }`;
+        captureImplicit(F, glsl, { box: 2.3 }, rng, pal, W, H, 0.38, 0.55);
+        return;
+      }
+      const tris = toneTris(implicitMesh(F, 2.3, 56), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.38, edgeWidth: 0, gloss: 0.55 });
     },
   },
@@ -1778,8 +1876,13 @@ Object.assign(GENERATORS, {
     title: (p) => ALGEBRAIC[p.form][0],
     wikiFor: (p) => ALGEBRAIC[p.form][1],
     render(ctx, p, rng, pal, W, H) {
-      const [, , bound, clipR, F] = ALGEBRAIC[p.form];
-      const tris = toneTris(implicitMesh(F, bound, 60, { clipR }), rng);
+      const [, , bound, clipR, F, body] = ALGEBRAIC[p.form];
+      if (genCapture) {
+        const glsl = `float F(vec3 p) { float x = p.x, y = p.y, z = p.z; ${body} }`;
+        captureImplicit(F, glsl, { box: bound, ball: clipR, clipR }, rng, pal, W, H, 0.4, 0.45);
+        return;
+      }
+      const tris = toneTris(implicitMesh(F, bound, 72, { clipR }), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.45 });
     },
   },
@@ -2011,6 +2114,277 @@ Object.assign(GENERATORS, {
         }
         ctx.stroke();
       }
+    },
+  },
+});
+
+/* ---------- strange attractors ---------- */
+
+/* Continuous flows, integrated with classical Runge–Kutta. Each entry's
+   params are its textbook values; `vary` names the ones a seed may move
+   (and how far) while staying chaotic. */
+const FLOWS = {
+  lorenz: {
+    name: "Lorenz attractor", wiki: "Lorenz_system",
+    p: { s: 10, r: 28, b: 8 / 3 }, vary: { r: [24.5, 34] },
+    x0: [0.1, 0, 0], dt: 0.005, steps: 34000,
+    f: ({ s, r, b }, [x, y, z]) => [s * (y - x), x * (r - z) - y, x * y - b * z],
+  },
+  rossler: {
+    name: "Rössler attractor", wiki: "Rössler_attractor",
+    p: { a: 0.2, b: 0.2, c: 5.7 }, vary: { c: [5, 9] },
+    x0: [1, 1, 1], dt: 0.02, steps: 32000,
+    f: ({ a, b, c }, [x, y, z]) => [-y - z, x + a * y, b + z * (x - c)],
+  },
+  aizawa: {
+    name: "Aizawa attractor", wiki: "Attractor",
+    p: { a: 0.95, b: 0.7, c: 0.6, d: 3.5, e: 0.25, f: 0.1 }, vary: { a: [0.93, 0.96], c: [0.58, 0.62] },
+    x0: [0.1, 0, 0], dt: 0.01, steps: 36000,
+    f: ({ a, b, c, d, e, f }, [x, y, z]) => [
+      (z - b) * x - d * y, d * x + (z - b) * y,
+      c + a * z - (z * z * z) / 3 - (x * x + y * y) * (1 + e * z) + f * z * x * x * x],
+  },
+  thomas: {
+    name: "Thomas' cyclically symmetric attractor", wiki: "Thomas'_cyclically_symmetric_attractor",
+    p: { b: 0.208186 }, vary: { b: [0.17, 0.21] },
+    x0: [0.1, 0, -0.1], dt: 0.05, steps: 40000,
+    f: ({ b }, [x, y, z]) => [Math.sin(y) - b * x, Math.sin(z) - b * y, Math.sin(x) - b * z],
+  },
+  halvorsen: {
+    name: "Halvorsen attractor", wiki: "Attractor",
+    p: { a: 1.4 }, vary: { a: [1.27, 1.6] },
+    x0: [-1.48, -1.51, 2.04], dt: 0.005, steps: 34000,
+    f: ({ a }, [x, y, z]) => [-a * x - 4 * y - 4 * z - y * y,
+                              -a * y - 4 * z - 4 * x - z * z,
+                              -a * z - 4 * x - 4 * y - x * x],
+  },
+  chen: {
+    name: "Chen attractor", wiki: "Multiscroll_attractor",
+    p: { a: 35, b: 3, c: 28 }, vary: { c: [26, 28.5] },
+    x0: [-0.1, 0.5, -0.6], dt: 0.002, steps: 40000,
+    f: ({ a, b, c }, [x, y, z]) => [a * (y - x), (c - a) * x - x * z + c * y, x * y - b * z],
+  },
+  dadras: {
+    name: "Dadras attractor", wiki: "Attractor",
+    p: { a: 3, b: 2.7, c: 1.7, d: 2, e: 9 }, vary: { b: [2.5, 2.9] },
+    x0: [1.1, 2.1, -2], dt: 0.005, steps: 36000,
+    f: ({ a, b, c, d, e }, [x, y, z]) => [y - a * x + b * y * z, c * y - x * z + z, d * x * y - e * z],
+  },
+  rabinovich: {
+    name: "Rabinovich–Fabrikant attractor", wiki: "Rabinovich–Fabrikant_equations",
+    p: { al: 0.14, g: 0.1 }, vary: { al: [0.12, 0.16] },
+    x0: [-1, 0, 0.5], dt: 0.005, steps: 40000,
+    f: ({ al, g }, [x, y, z]) => [y * (z - 1 + x * x) + g * x,
+                                  x * (3 * z + 1 - x * x) + g * y,
+                                  -2 * z * (al + x * y)],
+  },
+  arneodo: {
+    name: "Arneodo attractor", wiki: "Attractor",
+    p: { a: -5.5, b: 3.5, c: -1 }, vary: { a: [-5.8, -5.2] },
+    x0: [0.1, 0, 0], dt: 0.005, steps: 34000,
+    f: ({ a, b, c }, [x, y, z]) => [y, z, -a * x - b * y - z + c * x * x * x],
+  },
+  lorenz84: {
+    name: "Lorenz-84 attractor", wiki: "Attractor",
+    p: { a: 0.95, b: 7.91, f: 4.83, g: 4.66 }, vary: { f: [4.6, 5.0] },
+    x0: [-0.2, -2.8, 2.8], dt: 0.005, steps: 40000,
+    f: ({ a, b, f, g }, [x, y, z]) => [-a * x - y * y - z * z + a * f,
+                                       -y + x * y - b * x * z + g,
+                                       -z + b * x * y + x * z],
+  },
+};
+
+/* RK4 trajectory, transient dropped, thinned to at most ~24k points.
+   Returns null if the orbit escapes or dies (a parameter pushed too far). */
+function integrateFlow(F, p) {
+  const f = (v) => F.f(p, v);
+  let v = F.x0.slice();
+  const h = F.dt;
+  const pts = [], spd = [];
+  const keep = Math.max(1, Math.ceil(F.steps / 24000));
+  for (let i = 0; i < F.steps + 1500; i++) {
+    const k1 = f(v);
+    const k2 = f(v.map((x, j) => x + (h / 2) * k1[j]));
+    const k3 = f(v.map((x, j) => x + (h / 2) * k2[j]));
+    const k4 = f(v.map((x, j) => x + h * k3[j]));
+    v = v.map((x, j) => x + (h / 6) * (k1[j] + 2 * k2[j] + 2 * k3[j] + k4[j]));
+    if (!v.every(Number.isFinite) || Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]) > 1e5) return null;
+    if (i >= 1500 && i % keep === 0) {
+      pts.push(v);
+      spd.push(Math.hypot(...k1));
+    }
+  }
+  // collapsed onto a fixed point or a small cycle? reject
+  let x0 = Infinity, x1 = -Infinity;
+  for (const q of pts.slice(-4000)) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); }
+  return x1 - x0 > 1e-3 ? { pts, spd } : null;
+}
+
+/* how much of its bounding box an orbit fills (occupied cells of a 24³
+   grid): a chaotic attractor fills a volume, a periodic window traces a
+   few closed loops */
+function flowOccupancy(pts) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const q of pts) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], q[j]); hi[j] = Math.max(hi[j], q[j]); }
+  const cells = new Set();
+  for (const q of pts) {
+    let k = 0;
+    for (let j = 0; j < 3; j++) k = k * 24 + Math.floor(((q[j] - lo[j]) / (hi[j] - lo[j] || 1)) * 23.999);
+    cells.add(k);
+  }
+  return cells.size;
+}
+
+/* Iterated maps of the plane, for density plots like the Clifford and
+   de Jong attractors. `pick` draws parameters; forms with an open
+   parameter space are screened for orbits that actually spread out. */
+const MAPS = {
+  henon: {
+    name: "Hénon map", wiki: "Hénon_map", screen: false,
+    pick: (rng) => ({ a: 1.38 + rng() * 0.04, b: 0.3 }),
+    title: (P) => `Hénon map, a = ${P.a.toFixed(3)}`,
+    step: (P, x, y) => [1 - P.a * x * x + y, P.b * x],
+  },
+  ikeda: {
+    name: "Ikeda map", wiki: "Ikeda_map", screen: false,
+    pick: (rng) => ({ u: 0.86 + rng() * 0.12 }),
+    title: (P) => `Ikeda map, u = ${P.u.toFixed(3)}`,
+    step: (P, x, y) => {
+      const t = 0.4 - 6 / (1 + x * x + y * y);
+      return [1 + P.u * (x * Math.cos(t) - y * Math.sin(t)), P.u * (x * Math.sin(t) + y * Math.cos(t))];
+    },
+  },
+  gumowski: {
+    name: "Gumowski–Mira attractor", wiki: "Attractor", screen: true,
+    pick: (rng) => ({ mu: -0.95 + rng() * 1.3 }),
+    title: (P) => `Gumowski–Mira attractor, μ = ${P.mu.toFixed(3)}`,
+    step: (P, x, y) => {
+      const g = (t) => P.mu * t + (2 * (1 - P.mu) * t * t) / (1 + t * t);
+      const nx = y + 0.008 * (1 - 0.05 * y * y) * y + g(x);
+      return [nx, -x + g(nx)];
+    },
+  },
+  hopalong: {
+    name: "Hopalong attractor", wiki: "Attractor", screen: true,
+    pick: (rng) => ({ a: rng() * 10, b: rng() * 10, c: rng() * 10 }),
+    title: (P) => `Hopalong attractor (${P.a.toFixed(2)}, ${P.b.toFixed(2)}, ${P.c.toFixed(2)})`,
+    step: (P, x, y) => [y - Math.sign(x) * Math.sqrt(Math.abs(P.b * x - P.c)), P.a - x],
+  },
+  svensson: {
+    name: "Svensson attractor", wiki: "Attractor", screen: true,
+    pick: (rng) => ({ a: rng() * 6 - 3, b: rng() * 6 - 3, c: rng() * 6 - 3, d: rng() * 6 - 3 }),
+    title: (P) => `Svensson attractor (${[P.a, P.b, P.c, P.d].map((v) => v.toFixed(2)).join(", ")})`,
+    step: (P, x, y) => [P.d * Math.sin(P.a * x) - Math.sin(P.b * y), P.c * Math.cos(P.a * x) + Math.cos(P.b * y)],
+  },
+  bedhead: {
+    name: "Bedhead attractor", wiki: "Attractor", screen: true,
+    pick: (rng) => ({ a: rng() * 2 - 1, b: (rng() < 0.5 ? -1 : 1) * (0.25 + rng() * 0.75) }),
+    title: (P) => `Bedhead attractor (${P.a.toFixed(2)}, ${P.b.toFixed(2)})`,
+    step: (P, x, y) => [Math.sin((x * y) / P.b) * y + Math.cos(P.a * x - y), x + Math.sin(y) / P.b],
+  },
+};
+
+/* late-orbit bounding box and spread (occupied cells of a 50x50 grid) */
+function mapOrbitStats(M, P, n = 9000) {
+  let x = 0.1, y = 0.1;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const late = [];
+  for (let i = 0; i < n; i++) {
+    [x, y] = M.step(P, x, y);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) + Math.abs(y) > 1e6) return null;
+    if (i > n / 3) {
+      late.push(x, y);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+  }
+  if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6) return null;
+  const cells = new Set();
+  for (let i = 0; i < late.length; i += 2) {
+    cells.add(Math.floor(((late[i] - x0) / (x1 - x0)) * 49.999) * 50 +
+              Math.floor(((late[i + 1] - y0) / (y1 - y0)) * 49.999));
+  }
+  return { bbox: [x0, y0, x1, y1], spread: cells.size, end: [x, y] };
+}
+
+Object.assign(GENERATORS, {
+  flow3d: {
+    name: "Strange attractor", wiki: "Attractor", view: "3d",
+    params: (rng) => {
+      const key = genPick(rng, Object.keys(FLOWS));
+      const F = FLOWS[key];
+      const p = { ...F.p };
+      for (const [k, [lo, hi]] of Object.entries(F.vary)) p[k] = lo + rng() * (hi - lo);
+      return { key, p, color: rng() < 0.55 ? "speed" : "time" };
+    },
+    title: (P) => FLOWS[P.key].name,
+    wikiFor: (P) => FLOWS[P.key].wiki,
+    render(ctx, P, rng, pal, W, H) {
+      const F = FLOWS[P.key];
+      // a varied parameter can tip some flows out of chaos; fall back to
+      // the textbook values, which are known to work
+      const base = integrateFlow(F, F.p);
+      let orbit = integrateFlow(F, P.p);
+      // ...or into a periodic window, which fills far less of space
+      if (!orbit || flowOccupancy(orbit.pts) < 0.6 * flowOccupancy(base.pts)) orbit = base;
+      const { pts, spd } = orbit;
+      const sorted = spd.slice().sort((a, b) => a - b);
+      const lo = sorted[Math.floor(sorted.length * 0.02)], hi = sorted[Math.floor(sorted.length * 0.98)];
+      const tone = (i) => (P.color === "speed"
+        ? 0.15 + 0.8 * clamp01((spd[i] - lo) / (hi - lo || 1))
+        : 0.15 + 0.8 * (i / pts.length));
+      const camera = makeCamera(pts, rng, W, H, 0.42);
+      if (genCapture) {
+        genCapture.alpha = 0.7;
+        for (let i = 0; i < pts.length - 1; i++) {
+          captureLine(camera.rotate(pts[i]), camera.rotate(pts[i + 1]), ramp(pal, tone(i)), 1.6);
+        }
+        return;
+      }
+      const P2 = pts.map((q) => camera.project(q));
+      const order = P2.slice(0, -1).map((_, i) => i)
+        .sort((i, j) => (P2[j][2] + P2[j + 1][2]) - (P2[i][2] + P2[i + 1][2]));
+      let dmin = Infinity, dmax = -Infinity;
+      for (const q of P2) { dmin = Math.min(dmin, q[2]); dmax = Math.max(dmax, q[2]); }
+      ctx.lineCap = "round";
+      ctx.lineWidth = 1.5;
+      for (const i of order) {
+        const near = 1 - ((P2[i][2] - dmin) / (dmax - dmin || 1));
+        ctx.strokeStyle = rgbStr(ramp(pal, tone(i)), 0.4 + 0.45 * near);
+        ctx.beginPath();
+        ctx.moveTo(P2[i][0], P2[i][1]);
+        ctx.lineTo(P2[i + 1][0], P2[i + 1][1]);
+        ctx.stroke();
+      }
+    },
+  },
+  chaosmap: {
+    name: "Strange attractor", wiki: "Attractor",
+    params: (rng) => {
+      const key = genPick(rng, Object.keys(MAPS));
+      const M = MAPS[key];
+      for (let tries = 0; tries < 80; tries++) {
+        const P = M.pick(rng);
+        if (!M.screen) return { key, P };
+        const st = mapOrbitStats(M, P);
+        if (st && st.spread > 450) return { key, P };
+      }
+      return { key: "ikeda", P: { u: 0.918 } };
+    },
+    title: (p) => MAPS[p.key].title(p.P),
+    wikiFor: (p) => MAPS[p.key].wiki,
+    render(ctx, p, rng, pal, W, H) {
+      const M = MAPS[p.key];
+      const st = mapOrbitStats(M, p.P, 30000);
+      const [x0, y0, x1, y1] = st.bbox;
+      let [x, y] = st.end;
+      const vx = (x1 - x0) * 0.03, vy = (y1 - y0) * 0.03;
+      densityPlot(ctx, pal, W, H, (emit) => {
+        for (let i = 0; i < 1500000; i++) {
+          const [nx, ny] = M.step(p.P, x, y);
+          emit(nx, -ny, clamp01(Math.hypot((nx - x) / (x1 - x0), (ny - y) / (y1 - y0)) * 2));
+          x = nx; y = ny;
+        }
+      }, [x0 - vx, -y1 - vy, x1 + vx, -y0 + vy], (v, t) => ramp(pal, 0.2 + 0.75 * (0.5 * v + 0.5 * t)));
     },
   },
 });

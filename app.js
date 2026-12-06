@@ -82,7 +82,7 @@ function recordSuccess(p) {
 /* ---------- pools ---------- */
 
 /* bump the version when provider queries or item shapes change so stale pools die */
-function poolStorageKey(key) { return "triptych.pool.v7." + key; }
+function poolStorageKey(key) { return "triptych.pool.v8." + key; }
 
 const ALL_CAT_IDS = new Set([
   "any",
