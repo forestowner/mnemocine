@@ -696,6 +696,32 @@ function implicitTris(F, bound, N, opts = {}) {
   return tris;
 }
 
+/* Capture for implicit surfaces: rather than a mesh, hand the viewer the
+   field itself (as GLSL) to raymarch per pixel — exact surface, normals and
+   colour, nothing to facet. Consumes the same random draws in the same
+   order as the canvas path (tone axis, radial flag, camera); the camera is
+   fitted to a coarse mesh that exists only for framing. */
+const glf = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
+
+function captureImplicit(F, glsl, dom, rng, pal, W, H, fill, gloss) {
+  const axis = vnorm([rng() - 0.5, rng() - 0.5, rng() - 0.5]);
+  const radial = rng() < 0.4;
+  const pts = implicitTris(F, dom.box, 24, dom.clipR ? { clipR: dom.clipR } : {}).map((t) => t.a);
+  const camera = makeCamera(pts, rng, W, H, fill);
+  let lo = Infinity, hi = -Infinity;
+  for (const q of pts) {
+    const v = radial ? vlen(q) : vdot(q, axis);
+    lo = Math.min(lo, v); hi = Math.max(hi, v);
+  }
+  genCapture.sdf = {
+    glsl, axis, radial, tone: [lo, hi], gloss,
+    ball: dom.ball || 0, bound: dom.ball || dom.box,
+    columns: camera.columns, center: camera.center, maxR: camera.maxR,
+  };
+  genCapture.frame = camera.frame;
+  genCapture.points = pts.map((q) => capPos(camera.rotate(q)).map((x) => x / camera.maxR));
+}
+
 /* polynomial smooth maximum, blending over width k */
 function smoothMax(a, b, k) {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
@@ -1616,17 +1642,22 @@ function tetrixTris(level) {
 
 const TPMS = {
   gyroid: ["Gyroid", "Gyroid",
-    (x, y, z) => sin(x) * cos(y) + sin(y) * cos(z) + sin(z) * cos(x)],
+    (x, y, z) => sin(x) * cos(y) + sin(y) * cos(z) + sin(z) * cos(x),
+    "sin(p.x)*cos(p.y)+sin(p.y)*cos(p.z)+sin(p.z)*cos(p.x)"],
   schwarzP: ["Schwarz P surface", "Schwarz_minimal_surface",
-    (x, y, z) => cos(x) + cos(y) + cos(z)],
+    (x, y, z) => cos(x) + cos(y) + cos(z),
+    "cos(p.x)+cos(p.y)+cos(p.z)"],
   schwarzD: ["Schwarz D surface", "Schwarz_minimal_surface",
     (x, y, z) => sin(x) * sin(y) * sin(z) + sin(x) * cos(y) * cos(z) +
-                 cos(x) * sin(y) * cos(z) + cos(x) * cos(y) * sin(z)],
+                 cos(x) * sin(y) * cos(z) + cos(x) * cos(y) * sin(z),
+    "sin(p.x)*sin(p.y)*sin(p.z)+sin(p.x)*cos(p.y)*cos(p.z)+cos(p.x)*sin(p.y)*cos(p.z)+cos(p.x)*cos(p.y)*sin(p.z)"],
   neovius: ["Neovius surface", "Neovius_surface",
-    (x, y, z) => 3 * (cos(x) + cos(y) + cos(z)) + 4 * cos(x) * cos(y) * cos(z)],
+    (x, y, z) => 3 * (cos(x) + cos(y) + cos(z)) + 4 * cos(x) * cos(y) * cos(z),
+    "3.0*(cos(p.x)+cos(p.y)+cos(p.z))+4.0*cos(p.x)*cos(p.y)*cos(p.z)"],
   iwp: ["I-WP surface", "Triply_periodic_minimal_surface",
     (x, y, z) => 2 * (cos(x) * cos(y) + cos(y) * cos(z) + cos(z) * cos(x)) -
-                 (cos(2 * x) + cos(2 * y) + cos(2 * z))],
+                 (cos(2 * x) + cos(2 * y) + cos(2 * z)),
+    "2.0*(cos(p.x)*cos(p.y)+cos(p.y)*cos(p.z)+cos(p.z)*cos(p.x))-(cos(2.0*p.x)+cos(2.0*p.y)+cos(2.0*p.z))"],
 };
 
 const ALGEBRAIC = {
@@ -1634,22 +1665,27 @@ const ALGEBRAIC = {
     const p2 = PHI * PHI, r = x * x + y * y + z * z - 1;
     return 4 * (p2 * x * x - y * y) * (p2 * y * y - z * z) * (p2 * z * z - x * x) -
            (1 + 2 * PHI) * r * r;
-  }],
+  }, `float p2 = PHI*PHI, r = dot(p,p) - 1.0;
+      return 4.0*(p2*x*x-y*y)*(p2*y*y-z*z)*(p2*z*z-x*x) - (1.0+2.0*PHI)*r*r;`],
   kummer: ["Kummer quartic surface", "Kummer_surface", 3.2, 3, (x, y, z) => {
     const mu2 = 1.3, lam = (3 * mu2 - 1) / (3 - mu2), s2 = Math.SQRT2;
     const r = x * x + y * y + z * z - mu2;
     return r * r - lam * (1 - z - s2 * x) * (1 - z + s2 * x) * (1 + z + s2 * y) * (1 + z - s2 * y);
-  }],
+  }, `float mu2 = 1.3, lam = (3.0*mu2-1.0)/(3.0-mu2), s2 = 1.41421356, r = dot(p,p) - mu2;
+      return r*r - lam*(1.0-z-s2*x)*(1.0-z+s2*x)*(1.0+z+s2*y)*(1.0+z-s2*y);`],
   clebsch: ["Clebsch diagonal cubic surface", "Clebsch_surface", 2.6, 2.5, (x, y, z) => {
     const s = x + y + z + 1;
     return x * x * x + y * y * y + z * z * z + 1 - s * s * s;
-  }],
+  }, `float s = x+y+z+1.0; return x*x*x+y*y*y+z*z*z+1.0-s*s*s;`],
   cayley: ["Cayley nodal cubic surface", "Cayley's_nodal_cubic_surface", 2.6, 2.5,
-    (x, y, z) => y * z + x * z + x * y + x * y * z],
+    (x, y, z) => y * z + x * z + x * y + x * y * z,
+    `return y*z+x*z+x*y+x*y*z;`],
   tangle: ["Tanglecube, a quartic surface", "Quartic_surface", 3, 0,
-    (x, y, z) => x ** 4 - 5 * x * x + y ** 4 - 5 * y * y + z ** 4 - 5 * z * z + 11.8],
+    (x, y, z) => x ** 4 - 5 * x * x + y ** 4 - 5 * y * y + z ** 4 - 5 * z * z + 11.8,
+    `return x*x*x*x-5.0*x*x+y*y*y*y-5.0*y*y+z*z*z*z-5.0*z*z+11.8;`],
   roman: ["Steiner's Roman surface", "Roman_surface", 0.62, 0,
-    (x, y, z) => x * x * y * y + y * y * z * z + z * z * x * x - x * y * z],
+    (x, y, z) => x * x * y * y + y * y * z * z + z * z * x * x - x * y * z,
+    `return x*x*y*y+y*y*z*z+z*z*x*x-x*y*z;`],
 };
 
 /* ---------- complex helpers (Calabi–Yau) ---------- */
@@ -1792,6 +1828,14 @@ Object.assign(GENERATORS, {
         if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.7);
         return v;
       };
+      if (genCapture) {
+        const glsl = `float F(vec3 p) { float v = ${TPMS[p.form][3]};` +
+          (p.sheet ? " v = abs(v) - 0.45;" : "") +
+          (p.ball ? ` v = smax(v, (dot(p, p) - ${glf(R2)}) / ${glf(2 * b)}, 0.7);` : "") +
+          " return v; }";
+        captureImplicit(F, glsl, { box: b, ball: p.ball ? b : 0 }, rng, pal, W, H, 0.4, 0.4);
+        return;
+      }
       const tris = toneTris(implicitMesh(F, b, p.sheet ? 64 : p.cells > 1.5 ? 68 : 60), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
     },
@@ -1814,6 +1858,13 @@ Object.assign(GENERATORS, {
         }
         return 1 - s;
       };
+      if (genCapture) {
+        const terms = p.balls.map((b) =>
+          `d = p - vec3(${b.c.map(glf).join(", ")}); s += ${glf(b.r * b.r)} / (dot(d, d) + 1e-6);`);
+        const glsl = `float F(vec3 p) { float s = 0.0; vec3 d; ${terms.join(" ")} return 1.0 - s; }`;
+        captureImplicit(F, glsl, { box: 2.3 }, rng, pal, W, H, 0.38, 0.55);
+        return;
+      }
       const tris = toneTris(implicitMesh(F, 2.3, 56), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.38, edgeWidth: 0, gloss: 0.55 });
     },
@@ -1825,7 +1876,12 @@ Object.assign(GENERATORS, {
     title: (p) => ALGEBRAIC[p.form][0],
     wikiFor: (p) => ALGEBRAIC[p.form][1],
     render(ctx, p, rng, pal, W, H) {
-      const [, , bound, clipR, F] = ALGEBRAIC[p.form];
+      const [, , bound, clipR, F, body] = ALGEBRAIC[p.form];
+      if (genCapture) {
+        const glsl = `float F(vec3 p) { float x = p.x, y = p.y, z = p.z; ${body} }`;
+        captureImplicit(F, glsl, { box: bound, ball: clipR, clipR }, rng, pal, W, H, 0.4, 0.45);
+        return;
+      }
       const tris = toneTris(implicitMesh(F, bound, 72, { clipR }), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.45 });
     },
