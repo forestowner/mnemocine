@@ -11,12 +11,13 @@
 
 const GV_MESH_VS = `
 attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol;
-uniform mat3 uRot; uniform mat4 uProj; uniform float uDist;
+uniform mat3 uRot; uniform mat4 uProj; uniform float uDist; uniform vec2 uOff;
 varying vec3 vN; varying vec3 vC;
 void main() {
   vN = uRot * aNrm;
   vC = aCol;
   gl_Position = uProj * vec4(uRot * aPos - vec3(0.0, 0.0, uDist), 1.0);
+  gl_Position.xy += uOff * gl_Position.w;
 }`;
 
 /* same lamp as the canvas renderer: two-sided Lambert plus a highlight,
@@ -37,6 +38,7 @@ void main() {
 const GV_LINE_VS = `
 attribute vec3 aA; attribute vec3 aB; attribute vec2 aSide; attribute vec3 aCol; attribute float aW;
 uniform mat3 uRot; uniform mat4 uProj; uniform float uDist; uniform vec2 uHalf; uniform float uPx;
+uniform vec2 uOff;
 varying vec3 vC; varying float vZ;
 void main() {
   vec3 va = uRot * aA - vec3(0.0, 0.0, uDist);
@@ -50,6 +52,7 @@ void main() {
   c.xy += vec2(-dir.y, dir.x) * aSide.x * 0.5 * aW * uPx / uHalf * c.w;
   vC = aCol;
   vZ = mix(va.z, vb.z, aSide.y);
+  c.xy += uOff * c.w;
   gl_Position = c;
 }`;
 
@@ -66,12 +69,13 @@ void main() {
 
 const GV_POINT_VS = `
 attribute vec3 aPos; attribute vec3 aCol; attribute float aSize;
-uniform mat3 uRot; uniform mat4 uProj; uniform float uDist; uniform float uPx;
+uniform mat3 uRot; uniform mat4 uProj; uniform float uDist; uniform float uPx; uniform vec2 uOff;
 varying vec3 vC; varying float vZ;
 void main() {
   vec3 v = uRot * aPos - vec3(0.0, 0.0, uDist);
   vC = aCol; vZ = v.z;
   gl_Position = uProj * vec4(v, 1.0);
+  gl_Position.xy += uOff * gl_Position.w;
   gl_PointSize = aSize * uPx;
 }`;
 
@@ -205,32 +209,13 @@ function gvNormals(pos, smooth) {
 
 const gvRgb = (c) => [c[0] / 255, c[1] / 255, c[2] / 255];
 
-/* Build a viewer for a "gen:" src inside `host`. Returns
-   { el, snapshot(w, h) → Promise<Image>, destroy() }, or null when the
-   shape is flat or the browser has no WebGL. */
-function openGeneratedViewer(src) {
-  const scene = captureGenerated(src);
-  if (!scene) return null;
-
-  /* layout essentials are inline, not only in style.css: if a cached
-     stylesheet lacks them, the canvas's pixel size becomes the box's size
-     and every resize doubles it */
-  const el = document.createElement("div");
-  el.className = "viewer gen-viewer";
-  el.style.cssText = "position:absolute;inset:0;overflow:hidden";
-  const canvas = document.createElement("canvas");
-  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
-  el.append(canvas);
-  const hint = document.createElement("p");
-  hint.className = "viewer-hint";
-  hint.textContent = scene.mode === "4d"
-    ? "drag to orbit · scroll to zoom · it turns through the 4th dimension on its own"
-    : "drag to orbit · scroll to zoom · double-click to reset";
-  el.append(hint);
-
+/* The WebGL side, shared by the interactive viewer and by the stills:
+   uploads a captured scene and draws it from any rotation R (column-major
+   3x3) and zoom. `fit` overrides the default framing with an explicit
+   focal length and screen offset. Returns null without WebGL. */
+function gvRenderer(canvas, scene) {
   const gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
   if (!gl) return null;
-  gl.getExtension("OES_element_index_uint");
 
   let progs;
   try {
@@ -240,7 +225,7 @@ function openGeneratedViewer(src) {
       point: gvProgram(gl, GV_POINT_VS, GV_POINT_FS),
     };
   } catch (err) {
-    console.warn("3D viewer:", err);
+    console.warn("3D renderer:", err);
     return null;
   }
 
@@ -273,6 +258,7 @@ function openGeneratedViewer(src) {
   let R0;
   let fog = 0.45;
   let fourD = null;
+  const points = []; // normalised vertices, for framing stills
 
   if (scene.mode === "4d") {
     // the viewer re-projects V4 -> 3D every frame; start on the still's view
@@ -299,7 +285,9 @@ function openGeneratedViewer(src) {
       for (let t = 0; t < nT; t++) {
         const c = gvRgb(scene.tris[t * 4 + 3]);
         for (let k = 0; k < 3; k++) {
-          pos.set(scene.tris[t * 4 + k].map((x) => x / maxR), t * 9 + k * 3);
+          const v = scene.tris[t * 4 + k].map((x) => x / maxR);
+          pos.set(v, t * 9 + k * 3);
+          if (k === 0) points.push(v);
           col.set(c, t * 9 + k * 3);
         }
       }
@@ -319,6 +307,7 @@ function openGeneratedViewer(src) {
       const segs = scene.lines.map((l) => ({
         a: l.a.map((x) => x / maxR), b: l.b.map((x) => x / maxR), col: gvRgb(l.col), width: l.width,
       }));
+      for (const sg of segs) points.push(sg.a, sg.b);
       gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
       gl.bufferData(gl.ARRAY_BUFFER, lineVerts(segs), gl.STATIC_DRAW);
       lineCount = segs.length * 6;
@@ -359,9 +348,6 @@ function openGeneratedViewer(src) {
     pointCount = V.length;
   };
 
-  /* ---- view state ---- */
-  let R = R0.slice();
-  let zoom = 1;
   const Hl = (() => {
     const l = Math.hypot(...GV_LIGHT);
     const L = GV_LIGHT.map((x) => x / l);
@@ -370,15 +356,16 @@ function openGeneratedViewer(src) {
     return { L, H: h.map((x) => x / hl) };
   })();
 
-  const draw = (w = canvas.width, h = canvas.height) => {
+  const draw = (w, h, R, zoom = 1, fit = null) => {
     gl.viewport(0, 0, w, h);
     gl.clearColor(bg[0], bg[1], bg[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     const aspect = w / h;
     // fit a unit sphere at the eye distance to ~82% of the shorter side
-    const fit = 0.82 * Math.sqrt(GV_DIST * GV_DIST - 1) * zoom;
-    const f = aspect >= 1 ? fit : fit * aspect;
+    const sphere = 0.82 * Math.sqrt(GV_DIST * GV_DIST - 1) * zoom;
+    const f = fit ? fit.f : aspect >= 1 ? sphere : sphere * aspect;
+    const offX = fit ? fit.off[0] : 0, offY = fit ? fit.off[1] : 0;
     const near = 0.1, far = 20;
     const proj = new Float32Array([
       f / aspect, 0, 0, 0,
@@ -396,6 +383,7 @@ function openGeneratedViewer(src) {
       gl.uniform3fv(loc.uL, Hl.L);
       gl.uniform3fv(loc.uH, Hl.H);
       gl.uniform1f(loc.uGloss, scene.gloss ?? 0.45);
+      gl.uniform2f(loc.uOff, offX, offY);
       // push faces back a touch so their outlines win the depth test
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(1, 1);
@@ -414,6 +402,7 @@ function openGeneratedViewer(src) {
       gl.uniform1f(loc.uPx, px);
       gl.uniform3fv(loc.uBg, bg);
       gl.uniform1f(loc.uFog, fog);
+      gl.uniform2f(loc.uOff, offX, offY);
       const off = gvBind(gl, progs.line, lineBuf,
         [["aA", 3], ["aB", 3], ["aSide", 2], ["aCol", 3], ["aW", 1]]);
       gl.drawArrays(gl.TRIANGLES, 0, lineCount);
@@ -428,11 +417,69 @@ function openGeneratedViewer(src) {
       gl.uniform1f(loc.uPx, px);
       gl.uniform3fv(loc.uBg, bg);
       gl.uniform1f(loc.uFog, fog);
+      gl.uniform2f(loc.uOff, offX, offY);
       const off = gvBind(gl, progs.point, pointBuf, [["aPos", 3], ["aCol", 3], ["aSize", 1]]);
       gl.drawArrays(gl.POINTS, 0, pointCount);
       off();
     }
   };
+
+  if (fourD) update4D();
+
+  /* framing that matches the canvas stills: fit the projected silhouette
+     at the opening rotation to `frame` of the canvas, centred */
+  const fitStill = (w, h, frame) => {
+    const aspect = w / h;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const visit = (px, py, pz) => {
+      const x = R0[0] * px + R0[3] * py + R0[6] * pz;
+      const y = R0[1] * px + R0[4] * py + R0[7] * pz;
+      const z = R0[2] * px + R0[5] * py + R0[8] * pz;
+      const k = 1 / (GV_DIST - z);
+      x0 = Math.min(x0, x * k); x1 = Math.max(x1, x * k);
+      y0 = Math.min(y0, y * k); y1 = Math.max(y1, y * k);
+    };
+    for (const p of points) visit(p[0], p[1], p[2]);
+    const f = Math.min((2 * frame * aspect) / (x1 - x0 || 1), (2 * frame) / (y1 - y0 || 1));
+    return { f, off: [-((x0 + x1) / 2) * (f / aspect), -((y0 + y1) / 2) * f] };
+  };
+
+  return {
+    draw, fitStill, R0, fourD, update4D, mode: scene.mode,
+    advance4D(dt) { fourD.a += dt * 0.35; fourD.b += dt * 0.21; update4D(); },
+    destroy() { gl.getExtension("WEBGL_lose_context")?.loseContext(); },
+  };
+}
+
+/* Interactive viewer for a "gen:" src. Returns
+   { el, snapshot(w, h) → Promise<Image>, destroy() }, or null when the
+   shape is flat or the browser has no WebGL. */
+function openGeneratedViewer(src) {
+  const scene = captureGenerated(src);
+  if (!scene) return null;
+
+  /* layout essentials are inline, not only in style.css: if a cached
+     stylesheet lacks them, the canvas's pixel size becomes the box's size
+     and every resize doubles it */
+  const el = document.createElement("div");
+  el.className = "viewer gen-viewer";
+  el.style.cssText = "position:absolute;inset:0;overflow:hidden";
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
+  el.append(canvas);
+  const hint = document.createElement("p");
+  hint.className = "viewer-hint";
+  hint.textContent = scene.mode === "4d"
+    ? "drag to orbit · scroll to zoom · it turns through the 4th dimension on its own"
+    : "drag to orbit · scroll to zoom · double-click to reset";
+  el.append(hint);
+
+  const rd = gvRenderer(canvas, scene);
+  if (!rd) return null;
+  const { R0, fourD } = rd;
+  let R = R0.slice();
+  let zoom = 1;
+  const draw = (w = canvas.width, h = canvas.height) => rd.draw(w, h, R, zoom);
 
   /* ---- loop: redraw on demand, continuously only for the 4D turn ---- */
   let dirty = true, raf = 0, alive = true, last = performance.now();
@@ -441,9 +488,7 @@ function openGeneratedViewer(src) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (fourD) {
-      fourD.a += dt * 0.35;
-      fourD.b += dt * 0.21;
-      update4D();
+      rd.advance4D(dt);
       dirty = true;
     }
     if (dirty) { draw(); dirty = false; }
@@ -516,7 +561,6 @@ function openGeneratedViewer(src) {
   });
   setTimeout(() => hint.classList.add("gone"), 3500);
 
-  if (fourD) update4D();
   raf = requestAnimationFrame(frame);
 
   return {
@@ -542,7 +586,28 @@ function openGeneratedViewer(src) {
       alive = false;
       cancelAnimationFrame(raf);
       ro.disconnect();
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      rd.destroy();
     },
   };
+}
+
+/* A still of a generated 3D shape through WebGL, framed like the canvas
+   renderer. The canvas painter's algorithm sorts whole triangles, which
+   cannot resolve faces that pass through each other (compounds,
+   self-intersecting surfaces) — it staircases the overlaps. A depth buffer
+   resolves them per pixel. Returns a data URL, or null to fall back. */
+function renderGeneratedGL(src, W, H) {
+  const scene = captureGenerated(src);
+  if (!scene || !scene.tris.length) return null; // lines-only stills stay on canvas
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const rd = gvRenderer(canvas, scene);
+  if (!rd) return null;
+  try {
+    rd.draw(W, H, rd.R0, 1, rd.fitStill(W, H, scene.frame || 0.78));
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    rd.destroy();
+  }
 }

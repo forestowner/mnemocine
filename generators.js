@@ -159,6 +159,7 @@ function makeCamera(points, rng, W, H, fill = 0.36) {
       return [ox + r[0] * scale * s, oy - r[1] * scale * s, r[2], r];
     },
     maxR,
+    frame,
     center: [cx, cy, cz],
     // columns of the rotation, so the 3D viewer can open on this view
     columns: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((e) => rotate([cx + e[0], cy + e[1], cz + e[2]])),
@@ -252,6 +253,7 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
 
   if (genCapture) {
     genCapture.smooth = true;
+    genCapture.frame = camera.frame;
     for (const q of quads) {
       const base = baseOf(q);
       if (style === "wire") {
@@ -339,6 +341,7 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
   });
   const edgeW = opts.edgeWidth ?? 1.6;
   if (genCapture) {
+    genCapture.frame = camera.frame;
     // implicit surfaces (no outlines) are curved, so smooth-shade them;
     // polyhedra and sponges keep their flat faces
     genCapture.smooth = edgeW === 0;
@@ -2062,10 +2065,22 @@ const genCache = new Map();
 async function renderGenerated(src) {
   if (genCache.has(src)) return genCache.get(src);
   const [, kind, seedStr] = src.split(":");
-  if (!GENERATORS[kind]) throw new Error(`unknown generator ${kind}`);
+  const g = GENERATORS[kind];
+  if (!g) throw new Error(`unknown generator ${kind}`);
   // let the loading state paint before the main thread is busy rendering
   await new Promise((r) => setTimeout(r, 30));
-  const { g, rng, pal, params } = genSetup(kind, Number(seedStr));
+  /* 3D shapes go through WebGL when it's there: its depth buffer gets
+     interpenetrating faces right, which painter's sorting cannot */
+  let gl = null;
+  if (g.view && typeof renderGeneratedGL === "function") {
+    try { gl = renderGeneratedGL(src, GEN_W, GEN_H); } catch (err) { console.warn(err); }
+  }
+  if (gl) {
+    genCache.set(src, gl);
+    if (genCache.size > 24) genCache.delete(genCache.keys().next().value);
+    return gl;
+  }
+  const { rng, pal, params } = genSetup(kind, Number(seedStr));
   const canvas = document.createElement("canvas");
   canvas.width = GEN_W;
   canvas.height = GEN_H;

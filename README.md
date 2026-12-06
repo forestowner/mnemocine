@@ -140,8 +140,12 @@ attractors, Poincaré-disk tilings by reflection, wallpaper groups.
 About 45 kinds, each with seeded variations (palette, camera,
 parameters). An item is stored as the string `gen:<kind>:<seed>` and
 re-rendered on demand, so history and downloads reproduce it exactly
-without keeping pixels. No library: the whole thing is plain canvas 2D,
-and every image takes 10–600 ms. Each generated item links to the
+without keeping pixels. No library. Shapes with surfaces are drawn
+through WebGL when the browser has it (the same renderer as the 3D
+viewer), because a depth buffer resolves faces that pass through each
+other — compounds, Boy's surface — where canvas painter's sorting
+staircases them; everything else, and the fallback, is canvas 2D. Every
+image takes 10–900 ms. Each generated item links to the
 Wikipedia article for what it shows.
 
 ## Run it
