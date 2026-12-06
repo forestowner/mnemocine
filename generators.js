@@ -346,9 +346,11 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
     // polyhedra and sponges keep their flat faces
     genCapture.smooth = edgeW === 0;
     genCapture.gloss = opts.gloss ?? 0.35;
+    if (items[0]?.nr) genCapture.nrm = [];
     for (const it of items) {
       const base = ramp(pal, it.t.tone);
       captureTri(it.a[3], it.b[3], it.c[3], base);
+      if (it.nr) genCapture.nrm.push(...it.nr.map(capPos));
       const e = it.t.e;
       if (e && edgeW > 0) {
         const dark = base.map((x) => x * 0.42);
@@ -362,7 +364,15 @@ function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
   // curved (implicit) surfaces: light each facet with the average of its
   // corners' shared normals, not its own — marching tetrahedra leaves many
   // thin slivers whose individual normals read as crumpled foil
-  if (edgeW === 0) smoothItemNormals(items);
+  if (tris[0]?.na) {
+    // exact (gradient) normals from the implicit function, rotated with
+    // the camera; the camera's rotate() also re-centres, so undo that
+    const rot = (n) => vsub(camera.rotate(vadd(n, camera.center)), camera.rotate(camera.center));
+    for (const it of items) {
+      it.nr = [rot(it.t.na), rot(it.t.nb), rot(it.t.nc)];
+      it.n = vnorm(vadd(vadd(it.nr[0], it.nr[1]), it.nr[2]));
+    }
+  } else if (edgeW === 0) smoothItemNormals(items);
   items.sort((p, q) => q.depth - p.depth);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -581,48 +591,83 @@ const CUBE_TETS = [[0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6],
 
 function implicitTris(F, bound, N, opts = {}) {
   const n1 = N + 1;
-  const coord = (i) => -bound + (2 * bound * i) / N;
+  const step = (2 * bound) / N;
+  const coord = (i) => -bound + step * i;
   const vals = new Float32Array(n1 * n1 * n1);
   for (let i = 0; i < n1; i++) for (let j = 0; j < n1; j++) for (let k = 0; k < n1; k++) {
     vals[(i * n1 + j) * n1 + k] = F(coord(i), coord(j), coord(k));
   }
-  const tris = [];
-  const P = new Array(4), Vv = new Array(4);
-  const edge = (a, b) => {
-    const t = Vv[a] / (Vv[a] - Vv[b]);
-    return [P[a][0] + (P[b][0] - P[a][0]) * t, P[a][1] + (P[b][1] - P[a][1]) * t,
-            P[a][2] + (P[b][2] - P[a][2]) * t];
+
+  /* The exact normal of F = 0 is F's gradient — far better than anything
+     estimated from the mesh, whose thin sliver facets point every which
+     way and showed up as specks, cracks and dimpled caps. */
+  const h = step * 0.25;
+  const normalAt = (p) => {
+    const [x, y, z] = p;
+    return vnorm([F(x + h, y, z) - F(x - h, y, z),
+                  F(x, y + h, z) - F(x, y - h, z),
+                  F(x, y, z + h) - F(x, y, z - h)]);
   };
+
+  /* Vertices are shared through a cache keyed by grid edge, so
+     neighbouring tetrahedra use the identical point and normal. (Snapping
+     near-corner crossings onto the corner, to kill slivers, was tried:
+     it folds tiny triangles over and pits the surface. With gradient
+     normals the slivers shade correctly anyway.) */
+  const cache = new Map();
+  const cornerIdx = (ii, jj, kk) => (ii * n1 + jj) * n1 + kk;
+  const vertex = (ga, gb, pa, pb, va, vb) => {
+    const t = va / (va - vb);
+    const key = Math.min(ga, gb) * n1 * n1 * n1 + Math.max(ga, gb);
+    let v = cache.get(key);
+    if (!v) {
+      const p = [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t,
+                 pa[2] + (pb[2] - pa[2]) * t];
+      v = { p, n: normalAt(p) };
+      cache.set(key, v);
+    }
+    return v;
+  };
+
+  const tris = [];
   const clip = opts.clipR ? opts.clipR * opts.clipR : 0;
   /* cut triangles exactly along the clipping sphere instead of dropping
      whole ones, which left a saw-toothed rim */
-  const g = (p) => vdot(p, p) - clip;
-  const cut = (p, q) => {
-    const gp = g(p), gq = g(q), t = gp / (gp - gq);
-    return vadd(p, vscale(vsub(q, p), t));
+  const g = (v) => vdot(v.p, v.p) - clip;
+  const cut = (u, w) => {
+    const gu = g(u), gw = g(w), t = gu / (gu - gw);
+    return { p: vadd(u.p, vscale(vsub(w.p, u.p), t)),
+             n: vnorm(vadd(vscale(u.n, 1 - t), vscale(w.n, t))) };
+  };
+  const emit = (a, b, c) => {
+    if (a === b || b === c || a === c) return; // degenerate (vertex on a corner)
+    tris.push({ a: a.p, b: b.p, c: c.p, na: a.n, nb: b.n, nc: c.n, tone: 0, e: 0 });
   };
   const push = (a, b, c) => {
     if (clip) {
-      const P = [a, b, c];
-      const ins = P.filter((p) => g(p) <= 0);
+      const V = [a, b, c];
+      const ins = V.filter((v) => g(v) <= 0);
       if (ins.length === 0) return;
       if (ins.length === 1) {
-        const i = P.findIndex((p) => g(p) <= 0);
-        const p = P[i], q = P[(i + 1) % 3], r = P[(i + 2) % 3];
-        tris.push({ a: p, b: cut(p, q), c: cut(p, r), tone: 0, e: 0 });
+        const i = V.findIndex((v) => g(v) <= 0);
+        const p = V[i], q = V[(i + 1) % 3], r = V[(i + 2) % 3];
+        emit(p, cut(p, q), cut(p, r));
         return;
       }
       if (ins.length === 2) {
-        const o = P.findIndex((p) => g(p) > 0);
-        const q = P[(o + 1) % 3], r = P[(o + 2) % 3], out = P[o];
+        const o = V.findIndex((v) => g(v) > 0);
+        const q = V[(o + 1) % 3], r = V[(o + 2) % 3], out = V[o];
         const qo = cut(q, out), ro = cut(r, out);
-        tris.push({ a: q, b: r, c: ro, tone: 0, e: 0 });
-        tris.push({ a: q, b: ro, c: qo, tone: 0, e: 0 });
+        emit(q, r, ro);
+        emit(q, ro, qo);
         return;
       }
     }
-    tris.push({ a, b, c, tone: 0, e: 0 });
+    emit(a, b, c);
   };
+
+  const P = new Array(4), Vv = new Array(4), G = new Array(4);
+  const ev = (a, b) => vertex(G[a], G[b], P[a], P[b], Vv[a], Vv[b]);
   for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (let k = 0; k < N; k++) {
     for (const tet of CUBE_TETS) {
       let inside = 0;
@@ -630,7 +675,8 @@ function implicitTris(F, bound, N, opts = {}) {
         const o = CUBE_CORNERS[tet[m]];
         const ii = i + o[0], jj = j + o[1], kk = k + o[2];
         P[m] = [coord(ii), coord(jj), coord(kk)];
-        Vv[m] = vals[(ii * n1 + jj) * n1 + kk];
+        G[m] = cornerIdx(ii, jj, kk);
+        Vv[m] = vals[G[m]];
         if (Vv[m] < 0) inside |= 1 << m;
       }
       if (inside === 0 || inside === 15) continue;
@@ -638,10 +684,10 @@ function implicitTris(F, bound, N, opts = {}) {
       const out = [0, 1, 2, 3].filter((m) => !(inside & (1 << m)));
       if (ins.length === 1 || out.length === 1) {
         const [lone, others] = ins.length === 1 ? [ins[0], out] : [out[0], ins];
-        push(edge(lone, others[0]), edge(lone, others[1]), edge(lone, others[2]));
+        push(ev(lone, others[0]), ev(lone, others[1]), ev(lone, others[2]));
       } else {
         const [a, b] = ins, [c, d] = out;
-        const p1 = edge(a, c), p2 = edge(a, d), p3 = edge(b, d), p4 = edge(b, c);
+        const p1 = ev(a, c), p2 = ev(a, d), p3 = ev(b, d), p4 = ev(b, c);
         push(p1, p2, p3);
         push(p1, p3, p4);
       }
@@ -656,11 +702,12 @@ function smoothMax(a, b, k) {
   return Math.max(a, b) + (h * h * k) / 4;
 }
 
-/* the triangle count grows with the square of the grid size; past ~45k
-   the canvas fill gets slow, so re-mesh coarser when a surface is busy */
+/* the triangle count grows with the square of the grid size. WebGL draws
+   100k easily (stills and viewer both use it); the canvas fallback is
+   slower but still finishes. Past the budget, re-mesh coarser. */
 function implicitMesh(F, bound, N, opts) {
   let tris = implicitTris(F, bound, N, opts);
-  const MAX = 45000;
+  const MAX = 100000;
   if (tris.length > MAX) {
     tris = implicitTris(F, bound, Math.max(18, Math.floor(N * Math.sqrt(MAX / tris.length))), opts);
   }
@@ -1742,10 +1789,10 @@ Object.assign(GENERATORS, {
         let v = p.sheet ? Math.abs(f(x, y, z)) - 0.45 : f(x, y, z);
         // a hard max() leaves a sharp rim the grid renders as a saw blade;
         // the smooth maximum rounds it over a width the grid can resolve
-        if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.35);
+        if (p.ball) v = smoothMax(v, (x * x + y * y + z * z - R2) / (2 * b), 0.7);
         return v;
       };
-      const tris = toneTris(implicitMesh(F, b, p.sheet ? 56 : p.cells > 1.5 ? 50 : 42), rng);
+      const tris = toneTris(implicitMesh(F, b, p.sheet ? 64 : p.cells > 1.5 ? 68 : 60), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
     },
   },
@@ -1767,7 +1814,7 @@ Object.assign(GENERATORS, {
         }
         return 1 - s;
       };
-      const tris = toneTris(implicitMesh(F, 2.3, 46), rng);
+      const tris = toneTris(implicitMesh(F, 2.3, 56), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.38, edgeWidth: 0, gloss: 0.55 });
     },
   },
@@ -1779,7 +1826,7 @@ Object.assign(GENERATORS, {
     wikiFor: (p) => ALGEBRAIC[p.form][1],
     render(ctx, p, rng, pal, W, H) {
       const [, , bound, clipR, F] = ALGEBRAIC[p.form];
-      const tris = toneTris(implicitMesh(F, bound, 60, { clipR }), rng);
+      const tris = toneTris(implicitMesh(F, bound, 72, { clipR }), rng);
       renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.45 });
     },
   },

@@ -291,7 +291,14 @@ function gvRenderer(canvas, scene) {
           col.set(c, t * 9 + k * 3);
         }
       }
-      const nrm = gvNormals(pos, scene.smooth);
+      // exact normals when the generator supplied them (implicit surfaces)
+      let nrm;
+      if (scene.nrm && scene.nrm.length === nT * 3) {
+        nrm = new Float32Array(nT * 9);
+        scene.nrm.forEach((n, i) => nrm.set(n, i * 3));
+      } else {
+        nrm = gvNormals(pos, scene.smooth);
+      }
       const inter = new Float32Array(nT * 3 * 9);
       for (let v = 0; v < nT * 3; v++) {
         inter.set(pos.subarray(v * 3, v * 3 + 3), v * 9);
