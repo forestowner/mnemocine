@@ -121,6 +121,7 @@ const CATEGORY_GROUPS = [
       { id: "attractors", label: "Strange attractors" },
       { id: "curves", label: "Curves & harmonographs" },
       { id: "tilings", label: "Tilings & patterns" },
+      { id: "cellular", label: "Cellular & modular forms" },
     ],
   },
   {
@@ -657,6 +658,18 @@ const RECIPES = {
   /* the Tilings Encyclopedia (te) holds 252 substitution tilings; Commons
      adds monotiles, Ammann–Beenker, Chladni plates (intitle:Chladni alone is
      the physicist's portrait), phyllotaxis, reaction–diffusion */
+  /* Space divided into repeated cells: muqarnas (a star tessellation
+     lifted into tiers of corbelled niches), honeycombs, foams, origami
+     tessellations, stepped and corbelled tiers. Traps: "Miura fold" on
+     Commons is OpenStreetMap logos, "honeycomb structure" mostly bees;
+     bare "muqarnas" (2,617) ranks real ceilings first. */
+  cellular: {
+    wm: ["muqarnas", "muqarnas", '"muqarnas dome"', "intitle:squinch", '"Weaire–Phelan"',
+         "intitle:stepwell", "intitle:ziggurat", '"corbel vault"', '"corbelled dome"'],
+    sf: ["muqarnas", "muqarnas", "origami tessellation", "stepwell", "weaire phelan"],
+    gen: ["muqarnas", "muqarnas", "muqarnas", "honeycomb", "honeycomb", "voronoifoam",
+          "origami", "origami", "stepped"],
+  },
   tilings: {
     wm: ['"Penrose tiling"', "intitle:tessellation", '"Voronoi diagram"',
          '"Islamic geometric patterns"', '"Truchet tiles"', '"aperiodic monotile"',

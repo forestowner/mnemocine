@@ -17,6 +17,7 @@ third-party rights), so this script never rebuilds them unless named.
 | `birds` | Great Blue Heron 0887 | [source](https://commons.wikimedia.org/wiki/File:Great_Blue_Heron_0887.jpg) |
 | `botanical` | Dr. Hope's elementa botanici ((178?)) (20898477650) | [source](https://commons.wikimedia.org/wiki/File:Dr._Hope%27s_elementa_botanici_((178%3F))_(20898477650).jpg) |
 | `brand` | Her Husband's Trademark (1922) - 4 | [source](https://commons.wikimedia.org/wiki/File:Her_Husband%27s_Trademark_(1922)_-_4.jpg) |
+| `cellular` | Muqarnas dome, 8 cells, 6 tiers | `gen:muqarnas:2` |
 | `charts` | Knee diagram-ar | [source](https://commons.wikimedia.org/wiki/File:Knee_diagram-ar.jpg) |
 | `cinema` | Carmen (1915, DeMille) 1 | [source](https://commons.wikimedia.org/wiki/File:Carmen_(1915,_DeMille)_1.jpg) |
 | `costume` | Audrey Hepburn My Fair Lady Dress | [source](https://commons.wikimedia.org/wiki/File:Audrey_Hepburn_My_Fair_Lady_Dress.jpg) |
