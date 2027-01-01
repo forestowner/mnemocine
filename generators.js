@@ -93,7 +93,10 @@ const vnorm = (a) => {
 
 /* Centre a point cloud, give it a random orientation and a perspective
    camera that fits it to the canvas. Returns project(p) -> [sx, sy, depth]. */
-function makeCamera(points, rng, W, H, fill = 0.36) {
+/* pref (optional): { axis, lo, hi } keeps |cos| between the view direction
+   and axis within [lo, hi] — e.g. a three-quarter view of a stepped pyramid,
+   where the broadest silhouette would be straight down at a plain square */
+function makeCamera(points, rng, W, H, fill = 0.36, pref = null) {
   let cx = 0, cy = 0, cz = 0, n = 0;
   for (const p of points) {
     if (!p) continue;
@@ -117,7 +120,7 @@ function makeCamera(points, rng, W, H, fill = 0.36) {
      reads as a lozenge; of a few candidates keep the broadest silhouette */
   const step = Math.max(1, Math.floor(points.length / 3000));
   let rotate = null, bestArea = -1;
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < (pref ? 14 : 4); k++) {
     const rot = rotation();
     let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
     for (let i = 0; i < points.length; i += step) {
@@ -127,8 +130,27 @@ function makeCamera(points, rng, W, H, fill = 0.36) {
       b0 = Math.min(b0, r[1]); b1 = Math.max(b1, r[1]);
     }
     const w = a1 - a0, h = b1 - b0;
-    const area = (w * h * Math.min(w, h)) / (Math.max(w, h) || 1); // slender scores low
+    let area = (w * h * Math.min(w, h)) / (Math.max(w, h) || 1); // slender scores low
+    if (pref) {
+      const a = rot([cx + pref.axis[0], cy + pref.axis[1], cz + pref.axis[2]]);
+      const c = Math.abs(a[2]) / (Math.hypot(a[0], a[1], a[2]) || 1);
+      if (c < pref.lo || c > pref.hi) area *= 0.02;
+      // camera depth grows away from the eye: an axis pointing at the eye
+      // (a.z < 0) means the form is seen from the top end of that axis
+      if (pref.side === "above" && a[2] > 0) area *= 0.02;
+      if (pref.side === "below" && a[2] < 0) area *= 0.02;
+    }
     if (area > bestArea) { bestArea = area; rotate = rot; }
+  }
+  if (pref?.upright) {
+    // roll about the view direction so the axis points up the screen
+    const a = rotate([cx + pref.axis[0], cy + pref.axis[1], cz + pref.axis[2]]);
+    const ps = Math.atan2(a[0], a[1]), cp = Math.cos(ps), sp = Math.sin(ps);
+    const base = rotate;
+    rotate = (q) => {
+      const r = base(q);
+      return [r[0] * cp - r[1] * sp, r[0] * sp + r[1] * cp, r[2]];
+    };
   }
   let maxR = 1e-9;
   for (const p of points) {
@@ -212,9 +234,10 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
     }
     grids.push(grid);
   }
-  const camera = makeCamera(flat, rng, W, H, spec.fill || 0.36);
+  const camera = makeCamera(flat, rng, W, H, spec.fill || 0.36, spec.view || null);
 
-  const style = rng() < 0.15 ? "wire" : rng() < 0.55 ? "bands" : "smooth";
+  const drawn = rng() < 0.15 ? "wire" : rng() < 0.55 ? "bands" : "smooth";
+  const style = spec.style || drawn;
   const bandsU = 8 + Math.floor(rng() * 20), bandsV = 4 + Math.floor(rng() * 12);
   const L = vnorm([-0.45, 0.6, -0.65]);
   const Hh = vnorm([L[0], L[1], L[2] - 1]);
@@ -252,7 +275,7 @@ function renderSurface(ctx, rng, pal, spec, W, H) {
   };
 
   if (genCapture) {
-    genCapture.smooth = true;
+    genCapture.smooth = !spec.flat;
     genCapture.frame = camera.frame;
     for (const q of quads) {
       const base = baseOf(q);
@@ -331,7 +354,7 @@ function smoothItemNormals(items) {
 function renderTris(ctx, rng, pal, tris, W, H, opts = {}) {
   const pts = [];
   for (const t of tris) pts.push(t.a, t.b, t.c);
-  const camera = makeCamera(pts, rng, W, H, opts.fill || 0.38);
+  const camera = makeCamera(pts, rng, W, H, opts.fill || 0.38, opts.view || null);
   const L = vnorm([-0.45, 0.6, -0.65]);
   const Hh = vnorm([L[0], L[1], L[2] - 1]);
   const items = tris.map((t) => {
@@ -703,10 +726,11 @@ function implicitTris(F, bound, N, opts = {}) {
    fitted to a coarse mesh that exists only for framing. */
 const glf = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
 
-function captureImplicit(F, glsl, dom, rng, pal, W, H, fill, gloss) {
+function captureImplicit(F, glsl, dom, rng, pal, W, H, fill, gloss, framePts = null) {
   const axis = vnorm([rng() - 0.5, rng() - 0.5, rng() - 0.5]);
   const radial = rng() < 0.4;
-  const pts = implicitTris(F, dom.box, 24, dom.clipR ? { clipR: dom.clipR } : {}).map((t) => t.a);
+  const pts = framePts ||
+    implicitTris(F, dom.box, 24, dom.clipR ? { clipR: dom.clipR } : {}).map((t) => t.a);
   const camera = makeCamera(pts, rng, W, H, fill);
   let lo = Infinity, hi = -Infinity;
   for (const q of pts) {
@@ -2652,6 +2676,313 @@ Object.assign(GENERATORS, {
         }, u: [-13.2, 13.2], v: [-37.4, 37.4], nu: 130, nv: 320, fill: 0.4 };
     },
   }),
+});
+
+/* ---------- cellular & modular forms ----------
+
+   Space divided into repeated cells. Muqarnas belong here: a star or
+   girih tessellation lifted into tiers, each cell a corbelled niche,
+   each tier offset half a cell from the one below. */
+
+/* one muqarnas niche: a faceted concave cell between two pendant tips
+   (the tier's bottom edge) and the tier above, pushed outward in the
+   middle — pointed across, rounded upward */
+function muqarnasCell(rad, z0, z1, a0, a1, depth, star, n) {
+  const shape = (th) => 1 + star * Math.cos(n * th);
+  return (u, v) => {
+    const th = a0 + (a1 - a0) * u;
+    const across = Math.pow(1 - Math.abs(2 * u - 1), 0.65);   // pointed niche
+    const r = (rad(0) + (rad(1) - rad(0)) * v + depth * across * Math.sin(Math.PI * v)) * shape(th);
+    return [r * Math.cos(th), r * Math.sin(th), z0 + (z1 - z0) * v];
+  };
+}
+
+/* box [x0..x1]×[y0..y1]×[z0..z1] as a convex point set for solidTris */
+const boxPts = (x0, x1, y0, y1, z0, z1) =>
+  [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+   [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+
+/* translate a prototype's hull faces instead of re-hulling every cell */
+function cellTris(faces, center, shrink, tone, out) {
+  for (const f of faces) {
+    polyTris(f.pts.map((p) => vadd(center, vscale(p, shrink))), tone, 1, out);
+  }
+}
+
+const HONEYCOMBS = {
+  kelvin: {
+    name: "Bitruncated cubic honeycomb (Kelvin cells)", wiki: "Bitruncated_cubic_honeycomb",
+    // every permutation of (0, ±1, ±2)
+    cell: () => dedupePoints([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+      .flatMap((perm) => signs(perm))),
+    centers: (R) => {
+      const out = [];
+      for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) {
+        out.push([4 * i, 4 * j, 4 * k], [4 * i + 2, 4 * j + 2, 4 * k + 2]);
+      }
+      return out;
+    },
+    scale: 4,
+  },
+  rhombic: {
+    name: "Rhombic dodecahedral honeycomb", wiki: "Rhombic_dodecahedral_honeycomb",
+    cell: () => [...signs([1, 1, 1]), [2, 0, 0], [-2, 0, 0], [0, 2, 0], [0, -2, 0], [0, 0, 2], [0, 0, -2]],
+    centers: (R) => {
+      const out = [];
+      for (let i = -2 * R; i <= 2 * R; i++) for (let j = -2 * R; j <= 2 * R; j++) for (let k = -2 * R; k <= 2 * R; k++) {
+        if ((i + j + k) % 2 === 0) out.push([2 * i, 2 * j, 2 * k]);
+      }
+      return out;
+    },
+    scale: 2.8,
+  },
+  hexprism: {
+    name: "Hexagonal prismatic honeycomb", wiki: "Hexagonal_prismatic_honeycomb",
+    cell: () => Array.from({ length: 6 }, (_, k) => {
+      const a = (k * Math.PI) / 3;
+      return [[cos(a), sin(a), -0.6], [cos(a), sin(a), 0.6]];
+    }).flat(),
+    centers: (R) => {
+      const out = [];
+      for (let i = -2 * R; i <= 2 * R; i++) for (let j = -2 * R; j <= 2 * R; j++) for (let k = -2 * R; k <= 2 * R; k++) {
+        out.push([1.5 * i, Math.sqrt(3) * (j + (i & 1 ? 0.5 : 0)), 1.2 * k]);
+      }
+      return out;
+    },
+    scale: 1.6,
+  },
+  cubic: {
+    name: "Cubic honeycomb", wiki: "Cubic_honeycomb",
+    cell: () => signs([1, 1, 1]),
+    centers: (R) => {
+      const out = [];
+      for (let i = -2 * R; i <= 2 * R; i++) for (let j = -2 * R; j <= 2 * R; j++) for (let k = -2 * R; k <= 2 * R; k++) {
+        out.push([2 * i, 2 * j, 2 * k]);
+      }
+      return out;
+    },
+    scale: 2,
+  },
+};
+
+/* cellular noise for the foam: jittered cell points from a hash of the
+   cell index; F1/F2 = nearest and second-nearest distances. GLSL here,
+   and a JS twin (hash3Matched) that must match it term for term. */
+const CELLULAR_GLSL = (s, jit) => `
+vec3 hash3(vec3 c) {
+  return fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), dot(c, vec3(144.1, 294.7, 108.7)),
+                        dot(c, vec3(168.1, 270.7, 156.7))) + ${glf(s)}) * 43758.5453);
+}
+vec2 cellular(vec3 p) {
+  vec3 i = floor(p);
+  float f1 = 1e9, f2 = 1e9;
+  for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) for (int c = -1; c <= 1; c++) {
+    vec3 g = i + vec3(float(a), float(b), float(c));
+    vec3 q = g + 0.5 + ${glf(jit)} * (hash3(g) - 0.5);
+    float d = length(q - p);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+  }
+  return vec2(f1, f2);
+}`;
+
+/* the JS hash has to match the GLSL one term for term */
+function hash3Matched(x, y, z, s) {
+  const fr = (t) => t - Math.floor(t);
+  return [
+    fr(Math.sin(x * 127.1 + y * 311.7 + z * 74.7 + s) * 43758.5453),
+    fr(Math.sin(x * 144.1 + y * 294.7 + z * 108.7 + s) * 43758.5453),
+    fr(Math.sin(x * 168.1 + y * 270.7 + z * 156.7 + s) * 43758.5453),
+  ];
+}
+
+Object.assign(GENERATORS, {
+  muqarnas: surfaceKind("Muqarnas", "Muqarnas", {
+    params: (rng) => ({
+      form: genPick(rng, ["dome", "dome", "hood", "star"]),
+      n: genPick(rng, [8, 8, 12, 16]),
+      tiers: 5 + Math.floor(rng() * 3),
+      depth: 0.5 + rng() * 0.4,
+      star: 0.06 + rng() * 0.08,
+    }),
+    title: (p) => ({ dome: `Muqarnas dome, ${p.n} cells, ${p.tiers} tiers`,
+                     hood: `Muqarnas semi-dome (portal hood), ${p.tiers} tiers`,
+                     star: `Muqarnas dome on a ${p.n / 2}-pointed star plan` })[p.form],
+    spec: (p) => {
+      const T = p.tiers;
+      // dome profile: radius shrinks and height rises along a flattened quarter circle
+      const phi = (k) => (k / T) * (Math.PI / 2) * 0.93;
+      const R = (k) => Math.cos(phi(k)), Z = (k) => 0.9 * Math.sin(phi(k));
+      const half = p.form === "hood";
+      const patches = [];
+      for (let k = 0; k < T; k++) {
+        // fewer, larger cells near the crown, as the star pattern closes
+        const n = k >= T - 2 ? Math.max(4, p.n / 2) : p.n;
+        const span = half ? Math.PI : TAU;
+        const cells = half ? n / 2 : n;
+        const off = (k % 2 ? 0.5 : 0) * (span / cells);
+        const width = (span / cells) * R(k);
+        for (let i = 0; i < cells + (half && k % 2 ? -1 : 0); i++) {
+          const a0 = (half ? 0 : 0) + off + (i * span) / cells, a1 = a0 + span / cells;
+          patches.push(muqarnasCell((t) => (t === 0 ? R(k) : R(k + 1)), Z(k), Z(k + 1), a0, a1,
+            p.depth * width, p.form === "star" ? p.star : 0, p.n / 2));
+        }
+      }
+      return { patches, u: [0, 1], v: [0, 1], nu: 7, nv: 6, fill: 0.42, flat: true,
+               style: "smooth", view: { axis: [0, 0, 1], lo: 0.55, hi: 0.93, side: "below" } };
+    },
+  }),
+
+  honeycomb: {
+    name: "Honeycomb", wiki: "Honeycomb_(geometry)", view: "3d",
+    params: (rng) => ({
+      form: genPick(rng, Object.keys(HONEYCOMBS)),
+      cut: genPick(rng, ["ball", "octant", "slab"]),
+      shrink: 0.84 + rng() * 0.12,
+    }),
+    title: (p) => `${HONEYCOMBS[p.form].name}${p.cut === "octant" ? ", cut away" : p.cut === "slab" ? ", a slab" : ""}`,
+    wikiFor: (p) => HONEYCOMBS[p.form].wiki,
+    render(ctx, p, rng, pal, W, H) {
+      const hc = HONEYCOMBS[p.form];
+      const faces = hullFaces(hc.cell());
+      const rad = 2.2 * hc.scale;
+      const keep = (c) => {
+        const r = vlen(c);
+        if (p.cut === "slab") return Math.abs(c[2]) <= hc.scale * 0.6 && Math.hypot(c[0], c[1]) <= rad;
+        if (r > rad) return false;
+        return !(p.cut === "octant" && c[0] > 0 && c[1] > 0 && c[2] > 0);
+      };
+      const centers = hc.centers(3).filter(keep);
+      const tris = [];
+      for (const c of centers) {
+        cellTris(faces, c, p.shrink, 0.15 + 0.8 * clamp01(vlen(c) / rad), tris);
+      }
+      renderTris(ctx, rng, pal, tris, W, H, { fill: 0.42, edgeWidth: 1.1 });
+    },
+  },
+
+  voronoifoam: {
+    name: "Voronoi foam", wiki: "Voronoi_diagram", view: "3d",
+    params: (rng) => ({ seed: rng() * 100, jit: 0.7 + rng() * 0.3, w: 0.025 + rng() * 0.035,
+                        R: 2.2 + rng() * 1.3 }),
+    title: (p) => "Voronoi foam, the cell walls of a random point set",
+    render(ctx, p, rng, pal, W, H) {
+      const F = (x, y, z) => {
+        const fr = (t) => t - Math.floor(t);
+        const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+        let f1 = 1e9, f2 = 1e9;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+          const g = [ix + a, iy + b, iz + c];
+          const h = hash3Matched(g[0], g[1], g[2], p.seed);
+          const d = Math.hypot(g[0] + 0.5 + p.jit * (h[0] - 0.5) - x,
+                               g[1] + 0.5 + p.jit * (h[1] - 0.5) - y,
+                               g[2] + 0.5 + p.jit * (h[2] - 0.5) - z);
+          if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
+        }
+        return smoothMax((f2 - f1) * 0.5 - p.w, Math.hypot(x, y, z) - p.R, 0.08);
+      };
+      if (genCapture) {
+        const glsl = CELLULAR_GLSL(p.seed, p.jit) +
+          `\nfloat F(vec3 p) { vec2 c = cellular(p); return smax((c.y - c.x) * 0.5 - ${glf(p.w)}, length(p) - ${glf(p.R)}, 0.08); }`;
+        // the walls are thin for a coarse framing mesh, so frame on the ball they fill
+        const ball = [];
+        for (let i = 0; i < 400; i++) {
+          const z = 1 - (2 * (i + 0.5)) / 400, r = Math.sqrt(1 - z * z), a = i * 2.39996;
+          ball.push([p.R * r * cos(a), p.R * r * sin(a), p.R * z]);
+        }
+        captureImplicit(F, glsl, { box: p.R + 0.2, ball: p.R + 0.1 }, rng, pal, W, H, 0.4, 0.4, ball);
+        return;
+      }
+      const tris = toneTris(implicitMesh(F, p.R + 0.2, 96), rng);
+      renderTris(ctx, rng, pal, tris, W, H, { fill: 0.4, edgeWidth: 0, gloss: 0.4 });
+    },
+  },
+
+  origami: {
+    name: "Origami tessellation", wiki: "Miura_fold", view: "3d",
+    params: (rng) => ({
+      form: genPick(rng, ["miura", "miura", "yoshimura", "kresling"]),
+      fold: 0.35 + rng() * 0.5, nx: 8 + Math.floor(rng() * 8), ny: 6 + Math.floor(rng() * 6),
+      n: genPick(rng, [6, 8, 10, 12]), twist: 0.25 + rng() * 0.35,
+    }),
+    title: (p) => ({ miura: "Miura-ori fold", yoshimura: `Yoshimura pattern, ${p.n}-fold`,
+                     kresling: `Kresling pattern, ${p.n}-fold` })[p.form],
+    wikiFor: (p) => (p.form === "miura" ? "Miura_fold" : "Origami_techniques"),
+    render(ctx, p, rng, pal, W, H) {
+      const tris = [];
+      if (p.form === "miura") {
+        // rows of planar parallelograms: x zigzags in y by V, alternate rows rise by H
+        const Wd = 1, S = 1, V = 0.55 * p.fold, Hh = 0.85 * p.fold;
+        const P = (i, j) => [i * Wd, j * S + (i % 2) * V, (j % 2) * Hh];
+        for (let i = 0; i < p.nx; i++) for (let j = 0; j < p.ny; j++) {
+          polyTris([P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)],
+                   0.2 + 0.6 * (j / p.ny) + ((i + j) % 2) * 0.12, 1, tris);
+        }
+      } else {
+        const n = p.n, m = 6 + (p.n % 4), r = 1, h = p.form === "yoshimura" ? 0.55 : 0.45 + 0.4 * p.fold;
+        const P = (i, j) => {
+          const a = (TAU * (i + (p.form === "yoshimura" ? 0.5 * (j % 2) : 0))) / n +
+                    (p.form === "kresling" ? j * p.twist : 0);
+          return [r * cos(a), r * sin(a), j * h];
+        };
+        for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+          const tone = 0.15 + 0.75 * (j / m);
+          if (p.form === "yoshimura" && j % 2) {
+            subdivideTri(P(i, j), P(i + 1, j + 1), P(i, j + 1), 7, 1, tone, tris);
+            subdivideTri(P(i, j), P(i + 1, j), P(i + 1, j + 1), 7, 1, tone + 0.08, tris);
+          } else {
+            subdivideTri(P(i, j), P(i + 1, j), P(i, j + 1), 7, 1, tone, tris);
+            subdivideTri(P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), 7, 1, tone + 0.08, tris);
+          }
+        }
+      }
+      renderTris(ctx, rng, pal, tris, W, H, { fill: 0.42, edgeWidth: 1.4 });
+    },
+  },
+
+  stepped: {
+    name: "Stepped form", wiki: "Corbel_arch", view: "3d",
+    params: (rng) => ({
+      form: genPick(rng, ["ziggurat", "corbel", "stepwell"]),
+      levels: 5 + Math.floor(rng() * 4), sides: genPick(rng, [8, 12, 16, 24]),
+    }),
+    title: (p) => ({ ziggurat: `Stepped pyramid, ${p.levels} terraces`,
+                     corbel: `Corbelled dome, ${p.levels} courses`,
+                     stepwell: `Stepwell, ${p.levels} levels` })[p.form],
+    wikiFor: (p) => ({ ziggurat: "Step_pyramid", corbel: "Corbel_arch", stepwell: "Stepwell" })[p.form],
+    render(ctx, p, rng, pal, W, H) {
+      const tris = [];
+      const L = p.levels;
+      if (p.form === "ziggurat") {
+        for (let k = 0; k < L; k++) {
+          const s = 1 - (k / L) * 0.82, h = 0.22;
+          solidTris(boxPts(-s, s, -s * 0.8, s * 0.8, k * h, (k + 1) * h), 0.15 + 0.7 * (k / L) + (k % 2) * 0.1, 1, tris);
+        }
+      } else if (p.form === "corbel") {
+        // courses of masonry each stepping inward, closing into a beehive
+        for (let k = 0; k < L; k++) {
+          const r = Math.cos((k / L) * (Math.PI / 2) * 0.96), h = 0.9 / L;
+          const ring = Array.from({ length: p.sides }, (_, i) => {
+            const a = (TAU * i) / p.sides;
+            return [[r * cos(a), r * sin(a), k * h], [r * cos(a), r * sin(a), (k + 1) * h]];
+          }).flat();
+          solidTris(ring, 0.15 + 0.7 * (k / L) + (k % 2) * 0.12, 1, tris);
+        }
+      } else {
+        // an inverted terrace: each level a square frame of four slabs
+        for (let k = 0; k < L; k++) {
+          const outer = 1.6 - (k / L) * 1.1, inner = outer - 1.1 / L, z0 = -(k + 1) * 0.2, z1 = z0 + 0.2;
+          const tone = 0.15 + 0.75 * (k / L);
+          solidTris(boxPts(-outer, outer, inner, outer, z0, z1), tone, 1, tris);
+          solidTris(boxPts(-outer, outer, -outer, -inner, z0, z1), tone, 1, tris);
+          solidTris(boxPts(inner, outer, -inner, inner, z0, z1), tone, 1, tris);
+          solidTris(boxPts(-outer, -inner, -inner, inner, z0, z1), tone, 1, tris);
+        }
+      }
+      renderTris(ctx, rng, pal, tris, W, H,
+        { fill: 0.42, edgeWidth: 1.4,
+          view: { axis: [0, 0, 1], lo: 0.35, hi: 0.78, side: "above", upright: true } });
+    },
+  },
 });
 
 /* palette is always the first draw, then the generator's parameters, so

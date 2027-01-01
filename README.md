@@ -119,7 +119,10 @@ Categories are organized by practice intent, in seven groups:
   pseudosphere), fractals, strange attractors (Lorenz, Rössler, Aizawa,
   Thomas, Halvorsen… as rotatable 3D trajectories; Hénon, Ikeda,
   Clifford, de Jong… as density plots), curves & harmonographs, tilings
-  & patterns
+  & patterns, cellular & modular forms (muqarnas — a star tessellation
+  lifted into tiers of corbelled cells — honeycombs and Kelvin cells,
+  Voronoi foam, Miura-ori/Yoshimura/Kresling origami, ziggurats,
+  corbelled domes, stepwells)
 - **Archive** — paintings, photographs, portraits, manuscripts,
   architecture, objects & artifacts
 
